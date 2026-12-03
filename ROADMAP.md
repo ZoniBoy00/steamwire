@@ -37,7 +37,8 @@ release: the live checks below that need the account.
 
 ## Next: what to test
 
-On 2026-12-03 `live_checks` passes with the reconnect check, and
+On 2026-12-03 `cs2_checks -- --reconnect` passes (welcomed again on the
+new connection, the inventory and stats current again), `live_checks` passes with the reconnect check, and
 `steamwire-tools depot 480 481` passes a first download, `--filter`, a
 dry run, a repeat run (all up to date) and the repair of a damaged file;
 Spacewar's files are one chunk each, so copying chunks within a file
@@ -49,8 +50,6 @@ Steam Guard app confirmation or code; `community_checks` passes; and
 which CS2's game coordinator didn't answer (not counted). Still not run
 live, all read-only and optional:
 
-- `cs2_checks -- --reconnect`: `Cs2::reconnect` against the live game
-  coordinator (logs off, then goes on with a new connection).
 - The `bot` example over a dropped connection (pull the network for a
   minute): it waits, logs on again and answers again. `live_checks`
   already runs `ReconnectingClient` anonymously through a UDP relay that
