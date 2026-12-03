@@ -10,6 +10,20 @@ rust-version = "1.89"
 license = "LGPL-2.1-only"
 repository = "https://github.com/ZoniBoy00/steamwire"
 
+# Smaller debug builds: the generated protos' incremental cache and full
+# debuginfo made each build write several GB to disk.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
+# The protos are in steamwire, so it skips the incremental cache, but keeps
+# line tables: panics and test failures still show file and line.
+[profile.dev.package.steamwire]
+debug = "line-tables-only"
+incremental = false
+
 [workspace.dependencies]
 prost = "0.14"
 tokio = { version = "1", features = ["full"] }
