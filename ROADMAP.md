@@ -40,19 +40,24 @@ promise of an API; items move as they're done or dropped.
 
 ## Next: what to test
 
+On 2026-12-03 `live_checks` passes with the reconnect check, and
+`steamwire-tools depot 480 481` passes a first download, `--filter`, a
+dry run, a repeat run (all up to date) and the repair of a damaged file;
+Spacewar's files are one chunk each, so copying chunks within a file
+(and resuming one) is covered offline only.
+
 State on 2026-11-20: `account_checks` passes with QR, credentials and the
 Steam Guard app confirmation or code; `community_checks` passes; and
 `cs2_checks` passes (matchmaking stats included) except `live matches`,
 which CS2's game coordinator didn't answer (not counted). Still not run
 live, all read-only and optional:
 
+- `cs2_checks -- --reconnect`: `Cs2::reconnect` against the live game
+  coordinator (logs off, then goes on with a new connection).
 - The `bot` example over a dropped connection (pull the network for a
-  minute): `ReconnectingClient` waits, logs on again and answers again;
-  and `Cs2::reconnect` against the live game coordinator (no live check
-  calls it yet).
-- `steamwire-tools depot 480 481 <dir>` (anonymous, Spacewar): a first
-  download, `--dry-run` and an update, `--filter`, and a run cut off with
-  Ctrl+C then resumed.
+  minute): it waits, logs on again and answers again. `live_checks`
+  already runs `ReconnectingClient` anonymously through a UDP relay that
+  drops the connection (passes, 2026-12-03).
 - `community_checks -- --mafile <path>`: the pending confirmations.
 - `cs2_checks -- --inspect <link> --profile <friend's steam64> --match
   <CSGO-…>`: inspecting, a friend's profile and a match by share code.
@@ -63,6 +68,11 @@ Not to run without an explicit decision for that run: trading, accepting
 confirmations, purchases, and adding or removing the authenticator.
 
 ## Verified only in part
+
+- TCP: from the network used on 2026-12-03 the CMs accept TCP
+  connections but never send `ChannelEncryptRequest` (a raw socket gets
+  nothing either), so TCP logons time out there; WebSocket (the default)
+  and UDP work. Check from another network whether Steam has changed TCP.
 
 - The machine ID on Linux runs in CI but hasn't been compared with
   SteamKit2's output on the same machine; macOS is only compile-checked.

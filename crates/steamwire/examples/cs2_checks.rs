@@ -4,13 +4,14 @@
 //! Nothing is changed.
 //!
 //! Optionally inspects an item (`--inspect <link>`), reads a friend's profile (`--profile <steam64>`) and a match
-//! (`--match <share code>`). Prints counts and item numbers only: no tokens.
+//! (`--match <share code>`). With `--reconnect`, logs off and goes on with the session on a new connection
+//! (`Cs2::reconnect`, with the same token: no second QR code). Prints counts and item numbers only: no tokens.
 //!
 //! With `NETHOOK=1`, every message is dumped to `nethook/<time>/` next to the executable (read it with
 //! `steamwire-tools nethook`). The dumps hold your public IP: don't share or commit them.
 //!
 //! ```sh
-//! cargo run -p steamwire --features cs2 --example cs2_checks [-- --inspect <link>] [--profile <steam64>] [--match <code>]
+//! cargo run -p steamwire --features cs2 --example cs2_checks [-- --inspect <link>] [--profile <steam64>] [--match <code>] [--reconnect]
 //! ```
 
 use qrcode::render::unicode;
@@ -41,14 +42,15 @@ fn report<T>(name: &str, result: steamwire::cs2::Result<T>, describe: impl FnOnc
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let (mut inspect, mut profile, mut share_code) = (None, None, None);
+    let (mut inspect, mut profile, mut share_code, mut reconnect) = (None, None, None, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--inspect" => inspect = args.next(),
             "--profile" => profile = args.next(),
             "--match" => share_code = args.next(),
+            "--reconnect" => reconnect = true,
             other => panic!(
-                "unknown argument {other}; usage: cs2_checks [--inspect <link>] [--profile <steam64>] [--match <code>]"
+                "unknown argument {other}; usage: cs2_checks [--inspect <link>] [--profile <steam64>] [--match <code>] [--reconnect]"
             ),
         }
     }
@@ -146,6 +148,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         *seen.entry(kind).or_default() += 1;
     }
     println!("info  other events: {seen:?}");
+
+    if reconnect {
+        // the old connection ends; the session goes on with a new one
+        client.log_off()?;
+        let gone = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !matches!(cs2.next_event().await, Err(steamwire::cs2::Error::Closed)) {}
+        });
+        check(gone.await.is_ok());
+        let (new, _new_events) = SteamClient::connect(Config::default()).await?;
+        new.log_on(LogOnDetails {
+            username: tokens.account_name.clone(),
+            access_token: Some(tokens.refresh_token.clone()),
+            ..LogOnDetails::default()
+        })
+        .await?;
+        check(report("reconnect", cs2.reconnect(&new).await, |()| "welcomed again".to_string()));
+        let mut events = Vec::new();
+        while let Ok(Some(event)) = cs2.try_next_event() {
+            if matches!(event, Cs2Event::Welcomed | Cs2Event::InventoryLoaded | Cs2Event::SessionLost) {
+                events.push(format!("{event:?}"));
+            }
+        }
+        println!("info  events after reconnecting: {events:?}");
+        check(report("inventory after reconnecting", cs2.inventory().map(|i| i.map(|items| items.len())), |items| {
+            format!("{items:?} items")
+        }));
+        check(report("stats after reconnecting", cs2.request_matchmaking_stats().await, |stats| {
+            format!("level {:?}", stats.level())
+        }));
+        drop(cs2);
+        new.log_off()?;
+        println!("{failures} failures");
+        return Ok(());
+    }
 
     drop(cs2);
     client.log_off()?;

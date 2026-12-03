@@ -4,18 +4,28 @@
 //! were well formed), `anon` (no answer, as SteamKit2 also gets for an
 //! anonymous user; `account_checks` covers these) or `FAIL`.
 //!
+//! The last check runs a `ReconnectingClient` through a local UDP relay to a
+//! CM and drops the relayed connection, to see it log on again (about a
+//! minute: UDP notices a silent network after 60 s).
+//!
 //! ```sh
 //! cargo run -p steamwire --example live_checks
 //! ```
 
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use steamwire::client::{ReconnectEvent, ReconnectPolicy, ReconnectingClient, StopReason};
 use steamwire::enums::{EOSType, EServerFlags};
 use steamwire::handlers::game_server::StatusDetails;
 use steamwire::handlers::user::AnonymousLogOnDetails;
 use steamwire::protos::steam::CPlayerGetGameBadgeLevelsRequest;
 use steamwire::webapi::WebApi;
-use steamwire::{CmServer, Config, Error, SteamClient};
+use steamwire::{CmServer, Config, Error, ProtocolType, SteamClient};
+use tokio::net::UdpSocket;
+use tokio::sync::watch;
 
 #[derive(Default)]
 struct Report {
@@ -191,6 +201,125 @@ async fn main() -> steamwire::Result<()> {
         report.expect("disconnected after log off", disconnected, "");
     }
 
+    if let Err(e) = reconnect(&mut report).await {
+        report.expect("ReconnectingClient through a proxy", false, e);
+    }
+
     println!("\n{} failure(s)", report.failures);
     std::process::exit(if report.failures == 0 { 0 } else { 1 });
+}
+
+/// Relays UDP between local clients and `cm`, each client through a socket
+/// of its own; every send on the returned channel drops the clients known
+/// then, as a network that stops answering. (TCP would be simpler, but some
+/// networks reset TCP connections to the CMs.)
+async fn proxy(cm: String) -> std::io::Result<(CmServer, watch::Sender<u32>)> {
+    let local = Arc::new(UdpSocket::bind("127.0.0.1:0").await?);
+    let server = CmServer::udp(local.local_addr()?.to_string());
+    let (cut, mut cuts) = watch::channel(0);
+    tokio::spawn(async move {
+        let mut clients: HashMap<SocketAddr, Option<Arc<UdpSocket>>> = HashMap::new();
+        let mut buffer = vec![0u8; 2048];
+        loop {
+            let (len, from) = tokio::select! {
+                received = local.recv_from(&mut buffer) => match received {
+                    Ok(received) => received,
+                    Err(_) => continue,
+                },
+                changed = cuts.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    // dropped clients stay known, so that what they send is lost
+                    clients.values_mut().for_each(|upstream| *upstream = None);
+                    continue;
+                }
+            };
+            let upstream = match clients.get(&from) {
+                Some(upstream) => upstream.clone(),
+                None => {
+                    let Ok(socket) = UdpSocket::bind("0.0.0.0:0").await else { continue };
+                    if socket.connect(&cm).await.is_err() {
+                        continue;
+                    }
+                    let socket = Arc::new(socket);
+                    let (back, local) = (socket.clone(), local.clone());
+                    tokio::spawn(async move {
+                        let mut buffer = vec![0u8; 2048];
+                        while let Ok(len) = back.recv(&mut buffer).await {
+                            // only while the client isn't dropped
+                            if Arc::strong_count(&back) == 1 {
+                                return;
+                            }
+                            let _ = local.send_to(&buffer[..len], from).await;
+                        }
+                    });
+                    clients.insert(from, Some(socket.clone()));
+                    Some(socket)
+                }
+            };
+            if let Some(upstream) = upstream {
+                let _ = upstream.send(&buffer[..len]).await;
+            }
+        }
+    });
+    Ok((server, cut))
+}
+
+/// The next event that isn't a message, within `seconds`.
+async fn next_change(bot: &mut ReconnectingClient, seconds: u64) -> Option<ReconnectEvent> {
+    tokio::time::timeout(Duration::from_secs(seconds), async {
+        loop {
+            match bot.recv().await? {
+                ReconnectEvent::Message(_) => continue,
+                event => return Some(event),
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn reconnect(report: &mut Report) -> steamwire::Result<()> {
+    let servers = Config::default().server_list;
+    servers.ensure_loaded().await?;
+    let cm = servers.next_server(ProtocolType::Udp).ok_or(Error::Other("no UDP CM".into()))?;
+    let (local, cut) = proxy(cm.endpoint.clone()).await?;
+    let config = Config { server: Some(local), job_timeout: Duration::from_secs(5), ..Config::default() };
+    let policy = ReconnectPolicy::default().with_delays(Duration::from_secs(1), Duration::from_secs(4));
+    let mut bot = ReconnectingClient::start(config, policy, |client| async move { client.log_on_anonymous().await });
+
+    let first = next_change(&mut bot, 30).await;
+    report.expect(
+        "ReconnectingClient logs on",
+        matches!(first, Some(ReconnectEvent::LoggedOn(_))),
+        format!("{first:?}"),
+    );
+    cut.send_modify(|n| *n += 1);
+    // UDP notices a silent network after its 60 s timeout, as SteamKit2's
+    let dropped = next_change(&mut bot, 120).await;
+    report.expect("reports the drop", matches!(dropped, Some(ReconnectEvent::Disconnected)), format!("{dropped:?}"));
+    let retrying = next_change(&mut bot, 30).await;
+    report.expect(
+        "waits before the next attempt",
+        matches!(retrying, Some(ReconnectEvent::Retrying { attempt: 0, error: None, .. })),
+        format!("{retrying:?}"),
+    );
+    let started = Instant::now();
+    match next_change(&mut bot, 60).await {
+        Some(ReconnectEvent::LoggedOn(client)) => {
+            report.expect("logs on again", true, format!("after {:.1?}", started.elapsed()));
+            report.check("the new client answers", client.pics_get_access_tokens(&[480], &[]).await.map(|_| ()));
+        }
+        other => report.expect("logs on again", false, format!("{other:?}")),
+    }
+    bot.stop();
+    let stopped = next_change(&mut bot, 10).await;
+    report.expect(
+        "stop() ends it",
+        matches!(stopped, Some(ReconnectEvent::Stopped(StopReason::Requested))),
+        format!("{stopped:?}"),
+    );
+    Ok(())
 }
