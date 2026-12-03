@@ -171,7 +171,7 @@ impl GcSubscription {
     }
 
     /// A subscription fed by the returned sender, for tests.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "cs2"))]
     pub(crate) fn fake(app_id: u32, capacity: Option<usize>) -> (QueueSender<GcMessage>, Self) {
         let (tx, rx) = queue::queue(capacity);
         (tx, Self { app_id, rx, lagged: 0 })
