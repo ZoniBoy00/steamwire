@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use std::mem;
 use std::time::Duration;
 
+use crate::client::queue::Item;
 use crate::enums::EMsg;
 use crate::handlers::game_coordinator::{GcMessage, GcSubscription};
 use crate::messages::gc::GcPacket;
@@ -26,6 +27,7 @@ use crate::protos::csgo::{
 use crate::protos::steam::{c_msg_client_games_played::GamePlayed, CMsgClientGamesPlayed};
 use crate::{ProtoMsg, SteamClient, SteamId};
 use prost::Message;
+#[cfg(test)]
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 use tracing::{debug, warn};
@@ -137,7 +139,7 @@ enum Link {
     #[cfg(test)]
     Fake {
         sent: mpsc::UnboundedSender<GcPacket>,
-        gc: mpsc::UnboundedReceiver<GcMessage>,
+        gc: GcSubscription,
     },
 }
 
@@ -152,26 +154,43 @@ impl Link {
         Ok(())
     }
 
-    /// The next message; `None` once the client disconnected.
-    async fn recv(&mut self) -> Option<GcMessage> {
-        match self {
-            Self::Client { gc, .. } => gc.recv().await,
+    /// The next message, or where messages were dropped.
+    async fn recv(&mut self) -> Next {
+        let item = match self {
+            Self::Client { gc, .. } => gc.recv_item().await,
             #[cfg(test)]
-            Self::Fake { gc, .. } => gc.recv().await,
-        }
+            Self::Fake { gc, .. } => gc.recv_item().await,
+        };
+        Next::from(item)
     }
 
-    /// The next message if one waits: `None` if none does, `Some(None)` once the client disconnected.
-    fn try_recv(&mut self) -> Option<Option<GcMessage>> {
-        let received = match self {
-            Self::Client { gc, .. } => gc.try_recv(),
+    /// What waits, if anything does.
+    fn try_recv(&mut self) -> Option<Next> {
+        let item = match self {
+            Self::Client { gc, .. } => gc.try_recv_item(),
             #[cfg(test)]
-            Self::Fake { gc, .. } => gc.try_recv(),
+            Self::Fake { gc, .. } => gc.try_recv_item(),
         };
-        match received {
-            Ok(message) => Some(Some(message)),
-            Err(mpsc::error::TryRecvError::Empty) => None,
-            Err(mpsc::error::TryRecvError::Disconnected) => Some(None),
+        item.map(Next::from)
+    }
+}
+
+/// What the link gives next.
+#[derive(Debug)]
+enum Next {
+    Message(GcMessage),
+    /// This many messages were dropped unread ([`Config::event_capacity`](crate::Config::event_capacity)).
+    Lagged(u64),
+    /// The client disconnected.
+    Closed,
+}
+
+impl From<Option<Item<GcMessage>>> for Next {
+    fn from(item: Option<Item<GcMessage>>) -> Self {
+        match item {
+            Some(Item::Value(message)) => Self::Message(message),
+            Some(Item::Lagged(n)) => Self::Lagged(n),
+            None => Self::Closed,
         }
     }
 }
@@ -554,6 +573,33 @@ impl Cs2 {
         msg_type: u32,
         body: &M,
         answer_type: u32,
+        answer: impl FnMut(&GcMessage) -> Result<Option<T>>,
+    ) -> Result<T> {
+        let started = Instant::now();
+        let result = self.request_unmeasured(msg_type, body, answer_type, answer).await;
+        let outcome = match &result {
+            Ok(_) => "ok",
+            Err(Error::Timeout(_)) => "timeout",
+            Err(Error::Closed) => "closed",
+            Err(Error::Refused { .. }) => "refused",
+            Err(_) => "error",
+        };
+        // from the call, so the cooldown and a greeting count too
+        debug!(
+            target: crate::client::METRICS,
+            metric = "cs2_request",
+            msg_type,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            outcome,
+        );
+        result
+    }
+
+    async fn request_unmeasured<M: Message, T>(
+        &mut self,
+        msg_type: u32,
+        body: &M,
+        answer_type: u32,
         mut answer: impl FnMut(&GcMessage) -> Result<Option<T>>,
     ) -> Result<T> {
         if let Some(last) = self.last_request {
@@ -574,7 +620,7 @@ impl Cs2 {
                 message = self.link.recv() => message,
                 () = sleep_until(deadline) => return Err(Error::Timeout(answer_type)),
             };
-            if let Some(message) = &message {
+            if let Next::Message(message) = &message {
                 if message.msg_type() == answer_type {
                     if let Some(answer) = answer(message)? {
                         return Ok(answer);
@@ -634,7 +680,7 @@ impl Cs2 {
     }
 
     /// As [`handle`](Self::handle), but the end of the session the disconnection brings is read as events first.
-    fn handle_for_events(&mut self, message: Option<GcMessage>) -> Result<()> {
+    fn handle_for_events(&mut self, message: Next) -> Result<()> {
         match self.handle(message) {
             Err(Error::Closed) if !self.events.is_empty() => Ok(()),
             result => result,
@@ -642,11 +688,15 @@ impl Cs2 {
     }
 
     /// Follows the session, the inventory and the stats through `message`, and keeps what's for the caller as
-    /// events. `None`: the client disconnected.
-    fn handle(&mut self, message: Option<GcMessage>) -> Result<()> {
-        let Some(message) = message else {
-            self.lose_session();
-            return Err(Error::Closed);
+    /// events.
+    fn handle(&mut self, next: Next) -> Result<()> {
+        let message = match next {
+            Next::Message(message) => message,
+            Next::Lagged(lagged) => return self.lagged(lagged),
+            Next::Closed => {
+                self.lose_session();
+                return Err(Error::Closed);
+            }
         };
         match message.msg_type() {
             CLIENT_WELCOME => self.welcomed(&message)?,
@@ -736,6 +786,21 @@ impl Cs2 {
             changes.retain(|change| !matches!(change, Change::Loaded));
         }
         self.changed(changes)
+    }
+
+    /// Messages of the game coordinator were dropped unread ([`Config::event_capacity`](crate::Config::event_capacity)):
+    /// changes to the inventory may be among them, so it isn't current until the game coordinator sends it again,
+    /// which it's asked to.
+    fn lagged(&mut self, lagged: u64) -> Result<()> {
+        warn!("{lagged} messages of CS2's game coordinator were dropped unread: asking for the inventory again");
+        self.events.push(Cs2Event::Lagged(lagged));
+        if self.inventory.invalidate() {
+            self.events.push(Cs2Event::InventoryUnavailable);
+        }
+        if self.has_session() {
+            self.ask_for_inventory()?;
+        }
+        Ok(())
     }
 
     /// The session ended, if it was on, and with it what's known of the inventory.

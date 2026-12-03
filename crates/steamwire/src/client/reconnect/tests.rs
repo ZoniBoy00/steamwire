@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use tokio::sync::mpsc;
+
 use super::*;
 use crate::client::testing::Loopback;
 use crate::messages::ProtoMsg;
@@ -57,7 +59,7 @@ fn logged_off(result: EResult) -> ProtoMsg<CMsgClientLoggedOff> {
 #[tokio::test(start_paused = true)]
 async fn logs_on_and_passes_messages_on() {
     let (connect, mut servers, _) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::LoggedOn(_)));
     assert!(bot.client().is_some());
 
@@ -72,7 +74,7 @@ async fn logs_on_and_passes_messages_on() {
 #[tokio::test(start_paused = true)]
 async fn logs_on_with_the_real_handler() {
     let (connect, mut servers, _) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), |client: SteamClient| async move {
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), |client: SteamClient| async move {
         client.log_on_anonymous().await
     });
     let mut server = servers.recv().await.unwrap();
@@ -92,7 +94,7 @@ async fn logs_on_with_the_real_handler() {
 #[tokio::test(start_paused = true)]
 async fn reconnects_after_the_connection_drops() {
     let (connect, mut servers, attempts) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     let ReconnectEvent::LoggedOn(first) = next(&mut bot).await else { panic!() };
     let mut server = servers.recv().await.unwrap();
 
@@ -114,7 +116,7 @@ async fn reconnects_after_the_connection_drops() {
 #[tokio::test(start_paused = true)]
 async fn a_dropped_server_is_tried_last() {
     let (connect, mut servers, _) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     let ReconnectEvent::LoggedOn(client) = next(&mut bot).await else { panic!() };
     let other = CmServer::tcp("127.0.0.2:27017");
     let list = client.server_list().clone();
@@ -129,7 +131,7 @@ async fn a_dropped_server_is_tried_last() {
 #[tokio::test(start_paused = true)]
 async fn waits_longer_after_each_failure() {
     let (connect, _servers, _) = connector(4);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     for (attempt, seconds) in [(1, 5), (2, 10), (3, 20), (4, 20)] {
         match next(&mut bot).await {
             ReconnectEvent::Retrying { attempt: a, delay, error: Some(Error::Io(_)) } => {
@@ -144,7 +146,7 @@ async fn waits_longer_after_each_failure() {
 #[tokio::test(start_paused = true)]
 async fn a_stable_session_starts_the_waits_over() {
     let (connect, mut servers, _) = connector(1);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::Retrying { attempt: 1, .. }));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::LoggedOn(_)));
 
@@ -170,8 +172,12 @@ async fn a_stable_session_starts_the_waits_over() {
 #[tokio::test(start_paused = true)]
 async fn a_rejected_logon_stops() {
     let (connect, servers, attempts) = connector(0);
-    let mut bot =
-        ReconnectingClient::start_with(connect, policy(), scripted(vec![Err(Error::Steam(EResult::AccessDenied))]));
+    let mut bot = ReconnectingClient::start_with(
+        connect,
+        None,
+        policy(),
+        scripted(vec![Err(Error::Steam(EResult::AccessDenied))]),
+    );
     match next(&mut bot).await {
         ReconnectEvent::Stopped(StopReason::LogOnFailed(e)) => assert_eq!(e.result(), Some(EResult::AccessDenied)),
         other => panic!("{other:?}"),
@@ -185,7 +191,7 @@ async fn a_rejected_logon_stops() {
 async fn a_busy_logon_is_retried() {
     let (connect, _servers, _) = connector(0);
     let results = vec![Err(Error::Steam(EResult::ServiceUnavailable)), Err(Error::Steam(EResult::TryAnotherCM))];
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(results));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(results));
     for attempt in [1, 2] {
         match next(&mut bot).await {
             ReconnectEvent::Retrying { attempt: a, error: Some(e), .. } => {
@@ -201,7 +207,7 @@ async fn a_busy_logon_is_retried() {
 #[tokio::test(start_paused = true)]
 async fn logged_on_elsewhere_stops() {
     let (connect, mut servers, attempts) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::LoggedOn(_)));
     let server = servers.recv().await.unwrap();
     server.receive_proto(logged_off(EResult::LoggedInElsewhere));
@@ -214,7 +220,7 @@ async fn logged_on_elsewhere_stops() {
 #[tokio::test(start_paused = true)]
 async fn a_logoff_for_steams_trouble_relogs() {
     let (connect, mut servers, _) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::LoggedOn(_)));
     servers.recv().await.unwrap().receive_proto(logged_off(EResult::ServiceUnavailable));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::Message(_)));
@@ -226,7 +232,7 @@ async fn a_logoff_for_steams_trouble_relogs() {
 #[tokio::test(start_paused = true)]
 async fn stop_logs_off() {
     let (connect, mut servers, attempts) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::LoggedOn(_)));
     let mut server = servers.recv().await.unwrap();
     bot.stop();
@@ -240,7 +246,7 @@ async fn stop_logs_off() {
 #[tokio::test(start_paused = true)]
 async fn stop_while_waiting_ends_the_wait() {
     let (connect, _servers, attempts) = connector(u32::MAX);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::Retrying { attempt: 1, .. }));
     bot.stop();
     assert!(matches!(next(&mut bot).await, ReconnectEvent::Stopped(StopReason::Requested)));
@@ -250,7 +256,7 @@ async fn stop_while_waiting_ends_the_wait() {
 #[tokio::test(start_paused = true)]
 async fn dropping_it_logs_off() {
     let (connect, mut servers, _) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::LoggedOn(_)));
     let mut server = servers.recv().await.unwrap();
     drop(bot);
@@ -260,7 +266,7 @@ async fn dropping_it_logs_off() {
 #[tokio::test(start_paused = true)]
 async fn logging_off_through_the_client_stops() {
     let (connect, mut servers, _) = connector(0);
-    let mut bot = ReconnectingClient::start_with(connect, policy(), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy(), scripted(vec![]));
     let ReconnectEvent::LoggedOn(client) = next(&mut bot).await else { panic!() };
     client.log_off().unwrap();
     servers.recv().await.unwrap().close();
@@ -270,7 +276,7 @@ async fn logging_off_through_the_client_stops() {
 #[tokio::test(start_paused = true)]
 async fn gives_up_after_max_attempts() {
     let (connect, _servers, attempts) = connector(u32::MAX);
-    let mut bot = ReconnectingClient::start_with(connect, policy().with_max_attempts(3), scripted(vec![]));
+    let mut bot = ReconnectingClient::start_with(connect, None, policy().with_max_attempts(3), scripted(vec![]));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::Retrying { attempt: 1, .. }));
     assert!(matches!(next(&mut bot).await, ReconnectEvent::Retrying { attempt: 2, .. }));
     assert!(matches!(
@@ -278,6 +284,35 @@ async fn gives_up_after_max_attempts() {
         ReconnectEvent::Stopped(StopReason::GaveUp { last_error: Some(Error::Io(_)) })
     ));
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_queue_still_stops_on_a_logon_elsewhere() {
+    let (connect, mut servers, attempts) = connector(0);
+    let mut bot = ReconnectingClient::start_with(connect, Some(1), policy(), scripted(vec![]));
+    assert!(matches!(next(&mut bot).await, ReconnectEvent::LoggedOn(_)));
+    let server = servers.recv().await.unwrap();
+    // nothing is read meanwhile: the messages overflow both queues
+    for _ in 0..5 {
+        server.receive_proto(ProtoMsg::new(EMsg::ClientAccountInfo, CMsgClientAccountInfo::default()));
+    }
+    server.receive_proto(logged_off(EResult::LoggedInElsewhere));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(bot.len() <= 4, "{}", bot.len());
+
+    let mut seen = Vec::new();
+    while let Some(event) = bot.recv().await {
+        seen.push(match event {
+            ReconnectEvent::Message(p) => format!("{:?}", p.emsg),
+            ReconnectEvent::Lagged(n) => format!("lagged {n}"),
+            ReconnectEvent::Stopped(StopReason::LoggedOff(result)) => format!("stopped {result:?}"),
+            other => panic!("{other:?}"),
+        });
+    }
+    assert_eq!(seen.first().map(String::as_str), Some("EMsg::ClientAccountInfo"));
+    assert!(seen.iter().any(|s| s.starts_with("lagged")), "{seen:?}");
+    assert_eq!(&seen[seen.len() - 2..], ["EMsg::ClientLoggedOff", "stopped EResult::LoggedInElsewhere"]);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
 
 #[test]

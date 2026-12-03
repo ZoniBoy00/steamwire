@@ -32,8 +32,26 @@ All notable changes to the steamwire crates. The format follows
   `--dry-run`, `--branch` and `--manifest`. The `depot_download` example
   is now a thin layer over `cdn::depot`.
 
+- Bounded event queues, opt-in: with `Config::event_capacity`, events
+  past it in `Events`, GC subscriptions and `ReconnectingClient` are
+  dropped and reported (`Event::Lagged`, `ReconnectEvent::Lagged`,
+  `GcSubscription::lagged`); the disconnection and `ClientLoggedOff` are
+  always kept, so a full queue can't make a `ReconnectingClient` log on
+  over a session elsewhere. `Cs2` treats dropped GC messages as a lost
+  inventory: `Lagged`, `InventoryUnavailable`, and it asks for the
+  inventory again. `len()` on each queue.
+- Metrics as `tracing` events under the target `steamwire::metrics`, with
+  stable fields: connections, disconnections (session length), requests
+  and service calls (time and outcome), reconnect attempts, CS2 requests
+  and dropped events (see the `client` module docs).
+- `live_checks` runs a `ReconnectingClient` through a UDP relay that drops
+  the connection; `cs2_checks -- --reconnect`.
+
 ### Changed
 
+- `Event` and `ReconnectEvent` have a `Lagged` variant; `Config` has
+  `event_capacity` (both are `non_exhaustive` or built with
+  `..Config::default()`).
 - A server that drops the connection (not after a logoff or
   `disconnect`) is marked bad in the server list, so the next connect tries
   another one first, as SteamKit2's `CMClient` does.

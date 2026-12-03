@@ -376,8 +376,9 @@ break code that matches on them.
   replace it). `cs2` doesn't reconnect by itself as SteamHelper-rs's
   client does: a disconnect ends the session (`Error::Closed`) until
   `Cs2::reconnect` goes on with the new client (from a
-  `ReconnectingClient`); its subscription channel never drops messages (no
-  `Lagged` from it).
+  `ReconnectingClient`). With `Config::event_capacity`, GC messages past it
+  are dropped like other events; `Cs2` then reports `Lagged` and asks for
+  the inventory again.
 
 ## References
 

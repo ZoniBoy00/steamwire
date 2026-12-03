@@ -42,6 +42,12 @@ pub struct Config {
     /// Where the machine ID sent at logon comes from; the real hardware by
     /// default. Steam uses it to recognise the device.
     pub machine_info_provider: Arc<dyn MachineInfoProvider>,
+    /// How many events may wait unread in [`Events`](crate::Events), a GC
+    /// subscription and a [`ReconnectingClient`](crate::client::ReconnectingClient);
+    /// `None` (the default) keeps them all. Past it, new events are dropped
+    /// and an [`Event::Lagged`](crate::Event::Lagged) says how many, except
+    /// the disconnection and `ClientLoggedOff`, which are always kept.
+    pub event_capacity: Option<usize>,
 }
 
 impl Default for Config {
@@ -64,6 +70,7 @@ impl Default for Config {
                 | EClientPersonaStateFlag::LastSeen,
             network_listener: None,
             machine_info_provider: Arc::new(SystemMachineInfoProvider),
+            event_capacity: None,
         }
     }
 }

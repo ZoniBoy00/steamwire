@@ -73,6 +73,10 @@ impl Report {
 
 #[tokio::main]
 async fn main() -> steamwire::Result<()> {
+    // RUST_LOG=steamwire::metrics=debug shows the metrics; nothing by default
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "off".into()))
+        .init();
     let mut report = Report::default();
 
     // Web API options.

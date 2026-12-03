@@ -13,9 +13,10 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
+use super::queue::{self, Item, QueueReceiver, QueueSender};
 use super::{Config, Event, Events, SteamClient};
 use crate::enums::{EMsg, EResult};
 use crate::error::{Error, Result};
@@ -129,6 +130,9 @@ pub enum ReconnectEvent {
     },
     /// No more attempts: the last event.
     Stopped(StopReason),
+    /// This many events were dropped here because they weren't read in
+    /// time ([`Config::event_capacity`]). Only messages are dropped.
+    Lagged(u64),
 }
 
 /// Why a [`ReconnectingClient`] stopped.
@@ -187,7 +191,7 @@ pub enum StopReason {
 /// ```
 #[derive(Debug)]
 pub struct ReconnectingClient {
-    events: mpsc::UnboundedReceiver<ReconnectEvent>,
+    events: QueueReceiver<ReconnectEvent>,
     current: Arc<Mutex<Option<SteamClient>>>,
     stop: watch::Sender<bool>,
 }
@@ -202,11 +206,12 @@ impl ReconnectingClient {
         Fut: Future<Output = Result<T>> + Send + 'static,
         T: Send + 'static,
     {
+        let capacity = config.event_capacity;
         let connect: Connect = Arc::new(move || Box::pin(SteamClient::connect(config.clone())));
-        Self::start_with(connect, policy, log_on)
+        Self::start_with(connect, capacity, policy, log_on)
     }
 
-    fn start_with<F, Fut, T>(connect: Connect, policy: ReconnectPolicy, log_on: F) -> Self
+    fn start_with<F, Fut, T>(connect: Connect, capacity: Option<usize>, policy: ReconnectPolicy, log_on: F) -> Self
     where
         F: Fn(SteamClient) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
@@ -216,7 +221,7 @@ impl ReconnectingClient {
             let logging_on = log_on(client);
             Box::pin(async move { logging_on.await.map(drop) })
         });
-        let (events_tx, events) = mpsc::unbounded_channel();
+        let (events_tx, events) = queue::queue(capacity);
         let (stop, stop_rx) = watch::channel(false);
         let current = Arc::new(Mutex::new(None));
         let supervisor =
@@ -227,7 +232,20 @@ impl ReconnectingClient {
 
     /// The next event; `None` after [`ReconnectEvent::Stopped`].
     pub async fn recv(&mut self) -> Option<ReconnectEvent> {
-        self.events.recv().await
+        self.events.recv().await.map(|item| match item {
+            Item::Value(event) => event,
+            Item::Lagged(n) => ReconnectEvent::Lagged(n),
+        })
+    }
+
+    /// How many events wait unread.
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Whether no event waits.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// The current client, while logged on.
@@ -252,7 +270,7 @@ struct Supervisor {
     connect: Connect,
     log_on: LogOn,
     policy: ReconnectPolicy,
-    events: mpsc::UnboundedSender<ReconnectEvent>,
+    events: QueueSender<ReconnectEvent>,
     stop: watch::Receiver<bool>,
     current: Arc<Mutex<Option<SteamClient>>>,
 }
@@ -268,7 +286,7 @@ impl Supervisor {
     async fn run(mut self) {
         let reason = self.supervise().await;
         *self.current.lock().unwrap() = None;
-        let _ = self.events.send(ReconnectEvent::Stopped(reason));
+        self.events.send(ReconnectEvent::Stopped(reason), true);
     }
 
     async fn supervise(&mut self) -> StopReason {
@@ -293,13 +311,13 @@ impl Supervisor {
                     Some(Ok(())) => {
                         let since = Instant::now();
                         *self.current.lock().unwrap() = Some(client.clone());
-                        let _ = self.events.send(ReconnectEvent::LoggedOn(client.clone()));
+                        self.events.send(ReconnectEvent::LoggedOn(client.clone()), true);
                         let ended = self.session(&client, events).await;
                         *self.current.lock().unwrap() = None;
                         if let Ended::Stopped(reason) = ended {
                             return reason;
                         }
-                        let _ = self.events.send(ReconnectEvent::Disconnected);
+                        self.events.send(ReconnectEvent::Disconnected, true);
                         if since.elapsed() >= self.policy.stable_after {
                             attempt = 0;
                             delay = self.policy.first_delay;
@@ -314,8 +332,14 @@ impl Supervisor {
                     return StopReason::GaveUp { last_error: error };
                 }
             }
-            tracing::debug!(attempt, ?delay, ?error, "reconnecting");
-            let _ = self.events.send(ReconnectEvent::Retrying { attempt, delay, error });
+            tracing::info!(
+                target: super::METRICS,
+                metric = "reconnect",
+                attempt,
+                delay_ms = delay.as_millis() as u64,
+                error = error.as_ref().map(tracing::field::display),
+            );
+            self.events.send(ReconnectEvent::Retrying { attempt, delay, error }, true);
             if self.until_stopped(tokio::time::sleep(delay)).await.is_none() {
                 return StopReason::Requested;
             }
@@ -344,11 +368,14 @@ impl Supervisor {
             match event {
                 None | Some(Event::Disconnected { user_initiated: false }) => return Ended::Lost,
                 Some(Event::Disconnected { user_initiated: true }) => return Ended::Stopped(StopReason::Requested),
+                Some(Event::Lagged(n)) => {
+                    self.events.send(ReconnectEvent::Lagged(n), true);
+                }
                 Some(Event::Message(packet)) => {
                     let logged_off = (packet.emsg == EMsg::ClientLoggedOff).then(|| {
                         packet.decode::<CMsgClientLoggedOff>().map_or(EResult::Invalid, |m| EResult(m.eresult()))
                     });
-                    let _ = self.events.send(ReconnectEvent::Message(packet));
+                    self.events.send(ReconnectEvent::Message(packet), logged_off.is_some());
                     match logged_off {
                         // Steam closes the connection next; don't wait for it
                         Some(result) if relog_after(result) => {

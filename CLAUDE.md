@@ -90,7 +90,12 @@ contain the user's public IP: never commit them or use them as fixtures.
   connection; `client/reconnect.rs` (`ReconnectingClient`, not in SteamKit2)
   connects and logs on again after a drop, a new `SteamClient` each time
   (`Cs2::reconnect` moves a CS2 session over). Its tests inject the connector
-  and run on loopbacks under paused time.
+  and run on loopbacks under paused time. Events, GC subscriptions and the
+  reconnecting client share `client/queue.rs`: unbounded unless
+  `Config::event_capacity`, then the newest are dropped and reported as
+  `Lagged`, except what must be kept (disconnection, `ClientLoggedOff`).
+  Metrics are `tracing` events under the target `steamwire::metrics`; their
+  fields are listed in `client/mod.rs`'s docs, so keep them stable.
 - **Handlers** (`handlers/<name>/`): one module per SteamKit2 handler, each
   adding methods to `SteamClient` through `impl SteamClient` blocks. Unified
   messages go through `call_service("Service.Method#1", request)`; the typed

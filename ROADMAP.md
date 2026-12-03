@@ -6,12 +6,9 @@ promise of an API; items move as they're done or dropped.
 
 ## 0.2.0: long-running bots and services
 
-- **Bounded event queues.** Decide what happens when a consumer falls
-  behind: ordinary events report the overflow; a lost CS2 inventory update
-  needs a fresh snapshot so the app doesn't go on with stale data.
-- **Metrics for services**: `tracing` fields or metrics for the connection
-  state, reconnects, request durations, timeouts and queue lengths, to tell
-  Steam, the game coordinator and the app's own event handling apart.
+Done on main (see the CHANGELOG): reconnecting, `Cs2::reconnect`, bounded
+event queues, `tracing` metrics and the depot downloader. Left before a
+release: the live checks below that need the account.
 
 ## Tools built from the examples
 

@@ -14,6 +14,7 @@ use bytes::Bytes;
 use tokio::time::timeout;
 
 use super::*;
+use crate::client::queue::QueueSender;
 use crate::cs2::inventory::tests as items;
 use crate::cs2::inventory::{
     ITEM_TYPE, SO_CACHE_SUBSCRIBED, SO_CACHE_SUBSCRIPTION_CHECK, SO_CACHE_UNSUBSCRIBED, SO_CREATE, SO_DESTROY,
@@ -45,7 +46,7 @@ async fn soon<T>(future: impl Future<Output = T>) -> T {
 struct Gc {
     sent: mpsc::UnboundedReceiver<GcPacket>,
     /// `None` once the client "disconnected".
-    to_cs2: Option<mpsc::UnboundedSender<GcMessage>>,
+    to_cs2: Option<QueueSender<GcMessage>>,
     account: SteamId,
 }
 
@@ -99,7 +100,7 @@ impl Gc {
     }
 
     fn push(&self, message: GcMessage) {
-        self.to_cs2.as_ref().expect("disconnected").send(message).unwrap();
+        self.to_cs2.as_ref().expect("disconnected").send(message, false);
     }
 
     fn welcome(&self) {
@@ -121,8 +122,13 @@ impl Gc {
 
 /// A `Cs2` for the account, on a fake game coordinator, not welcomed yet.
 fn fake() -> (Cs2, Gc) {
+    fake_with_capacity(None)
+}
+
+/// As [`fake`], with the GC subscription bounded to `capacity`.
+fn fake_with_capacity(capacity: Option<usize>) -> (Cs2, Gc) {
     let (sent_tx, sent) = mpsc::unbounded_channel();
-    let (to_cs2, gc) = mpsc::unbounded_channel();
+    let (to_cs2, gc) = GcSubscription::fake(APP_ID, capacity);
     let account = SteamId::from_u64(OWNER);
     let cs2 = Cs2::new(Link::Fake { sent: sent_tx, gc }, account);
     (cs2, Gc { sent, to_cs2: Some(to_cs2), account })
@@ -310,6 +316,31 @@ fn welcomed_with_version() -> (Cs2, Gc) {
     assert!(matches!(cs2.try_next_event(), Ok(Some(Cs2Event::InventoryLoaded))));
     assert_eq!(current_ids(&mut cs2), [1]);
     (cs2, gc)
+}
+
+// Events dropped unread.
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_inventory_update_asks_for_the_inventory_again() {
+    let (mut cs2, gc) = fake_with_capacity(Some(2));
+    let mut gc = gc;
+    cs2.session = super::Session::Welcomed;
+    cs2.welcomed_before = true;
+    gc.send(SO_CACHE_SUBSCRIBED, &cache_at(gc.account, 10, &[items::item(1)]));
+    assert_eq!(drain(&mut cs2), ["loaded"]);
+
+    // three items come unread; the queue holds two
+    for id in [2, 3, 4] {
+        gc.send(SO_CREATE, &object(1, &items::item(id), Some(gc.account)));
+    }
+    assert_eq!(drain(&mut cs2), ["acquired 2", "acquired 3", "lagged 1", "unavailable"]);
+    assert!(cs2.inventory().unwrap().is_none());
+    gc.assert_refresh_sent();
+
+    // the copy asked for brings it back, with what was dropped
+    gc.send(SO_CACHE_SUBSCRIBED, &cache_at(gc.account, 11, &[1, 2, 3, 4].map(items::item)));
+    assert_eq!(drain(&mut cs2), ["acquired 4", "loaded"]);
+    assert_eq!(current_ids(&mut cs2), [1, 2, 3, 4]);
 }
 
 // Greeting.

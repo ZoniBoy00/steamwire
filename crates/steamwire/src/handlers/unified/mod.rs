@@ -71,9 +71,21 @@ impl SteamClient {
     {
         let mut msg = ProtoMsg::new(self.service_emsg(), request);
         msg.header.target_job_name = Some(method.to_string());
-        let packet = self.call(msg).await?;
-        check_result(&packet)?;
-        packet.decode()
+        let started = std::time::Instant::now();
+        let result = self.call_unmeasured(msg).await.and_then(|packet| {
+            check_result(&packet)?;
+            packet.decode()
+        });
+        let (outcome, steam_result) = crate::client::outcome(&result);
+        tracing::debug!(
+            target: crate::client::METRICS,
+            metric = "request",
+            method,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            outcome,
+            result = steam_result,
+        );
+        result
     }
 
     /// Sends a service notification (no response expected).

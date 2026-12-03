@@ -1,8 +1,28 @@
 //! The CM client: connection, message dispatch, jobs and heartbeats.
+//!
+//! # Metrics
+//!
+//! What a service would chart is logged with `tracing` under the target
+//! `steamwire::metrics` (`RUST_LOG=steamwire::metrics=debug` shows it),
+//! with these fields; `metric` names the measurement. Names and fields are
+//! stable; no message bodies, tokens or account names are logged.
+//!
+//! | `metric` | level | fields |
+//! |---|---|---|
+//! | `connected` | info | `endpoint`, `protocol`, `elapsed_ms` |
+//! | `disconnected` | info | `endpoint`, `user_initiated`, `session_secs` |
+//! | `request` | debug | `emsg` or `method` (a service method's name), `elapsed_ms`, `outcome` (`ok`, `timeout`, `steam` with `result`, `error`) |
+//! | `reconnect` | info | `attempt`, `delay_ms`, `error` ([`ReconnectingClient`]) |
+//! | `cs2_request` | debug | `msg_type`, `elapsed_ms`, `outcome` (`Cs2` requests) |
+//! | `events_dropped` | warn | `lagged`, `capacity` ([`Config::event_capacity`]) |
+//!
+//! Queue lengths are read with [`Events::len`], [`ReconnectingClient::len`]
+//! and `GcSubscription::len`.
 
 mod config;
 mod events;
 mod job;
+pub(crate) mod queue;
 mod reconnect;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -15,7 +35,7 @@ pub use reconnect::{is_transient, ReconnectEvent, ReconnectPolicy, ReconnectingC
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::protos::steam::{
     CMsgClientHeartBeat, CMsgClientHello, CMsgClientLoggedOff, CMsgClientLogonResponse, CMsgClientSessionToken,
@@ -63,7 +83,8 @@ struct Inner {
     local_ip: Option<std::net::IpAddr>,
     job_timeout: Duration,
     outgoing: mpsc::UnboundedSender<Outgoing>,
-    events: mpsc::UnboundedSender<Event>,
+    events: queue::QueueSender<Event>,
+    event_capacity: Option<usize>,
     session: Mutex<Session>,
     jobs: Mutex<HashMap<u64, mpsc::UnboundedSender<Packet>>>,
     waiters: Mutex<Vec<(EMsg, tokio::sync::oneshot::Sender<Packet>)>>,
@@ -74,6 +95,7 @@ struct Inner {
     listener: Option<Arc<dyn NetworkListener>>,
     machine_info: Arc<dyn MachineInfoProvider>,
     machine_id: OnceLock<Vec<u8>>,
+    connected_at: Instant,
 }
 
 /// A connection to a Steam CM server. Cheap to clone; all clones share the
@@ -122,11 +144,19 @@ impl SteamClient {
 
         let mut last_error = None;
         for server in servers.iter().take(config.connect_attempts.max(1)) {
+            let started = Instant::now();
             let attempt =
                 net::connect(server, config.universe, config.network_listener.clone(), config.connection_timeout);
             match attempt.await {
                 Ok(conn) => {
                     config.server_list.mark(server, ServerQuality::Good);
+                    tracing::info!(
+                        target: METRICS,
+                        metric = "connected",
+                        endpoint = %server.endpoint,
+                        protocol = ?server.protocol,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                    );
                     return Ok(Self::start(conn, server.clone(), &config));
                 }
                 Err(e) => {
@@ -140,7 +170,7 @@ impl SteamClient {
     }
 
     fn start(conn: net::Connection, server: CmServer, config: &Config) -> (SteamClient, Events) {
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = queue::queue(config.event_capacity);
         let inner = Arc::new(Inner {
             universe: config.universe,
             config_cell_id: config.cell_id,
@@ -150,6 +180,7 @@ impl SteamClient {
             job_timeout: config.job_timeout,
             outgoing: conn.outgoing,
             events: event_tx,
+            event_capacity: config.event_capacity,
             session: Mutex::new(Session { connected: true, ..Session::default() }),
             jobs: Mutex::new(HashMap::new()),
             waiters: Mutex::new(Vec::new()),
@@ -160,6 +191,7 @@ impl SteamClient {
             listener: config.network_listener.clone(),
             machine_info: config.machine_info_provider.clone(),
             machine_id: OnceLock::new(),
+            connected_at: Instant::now(),
         });
         let client = SteamClient { inner };
 
@@ -291,6 +323,23 @@ impl SteamClient {
 
     /// Sends a message as a job and waits for the first reply.
     pub async fn call(&self, msg: impl OutgoingMsg) -> Result<Packet> {
+        let emsg = msg.emsg();
+        let started = Instant::now();
+        let result = self.call_unmeasured(msg).await;
+        let (outcome, steam_result) = outcome(&result);
+        tracing::debug!(
+            target: METRICS,
+            metric = "request",
+            emsg = ?emsg,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            outcome,
+            result = steam_result,
+        );
+        result
+    }
+
+    /// [`call`](Self::call), without its `request` metric.
+    pub(crate) async fn call_unmeasured(&self, msg: impl OutgoingMsg) -> Result<Packet> {
         let mut job = self.send_job(msg)?;
         job.recv().await
     }
@@ -352,6 +401,11 @@ impl SteamClient {
     /// The job timeout ([`Config::job_timeout`]).
     pub fn job_timeout(&self) -> Duration {
         self.inner.job_timeout
+    }
+
+    /// [`Config::event_capacity`].
+    pub(crate) fn event_capacity(&self) -> Option<usize> {
+        self.inner.event_capacity
     }
 
     pub(crate) fn handler_state(&self) -> &HandlerState {
@@ -421,7 +475,9 @@ impl SteamClient {
             }
         }
 
-        let _ = self.inner.events.send(Event::Message(packet));
+        // the logoff decides whether a ReconnectingClient logs on again
+        let keep = packet.emsg == EMsg::ClientLoggedOff;
+        self.inner.events.send(Event::Message(packet), keep);
     }
 
     fn handle_logon_response(&self, packet: &Packet) {
@@ -520,8 +576,29 @@ impl SteamClient {
         if !user_initiated {
             self.inner.server_list.mark(&self.inner.server, ServerQuality::Bad);
         }
-        tracing::debug!(user_initiated, "disconnected");
-        let _ = self.inner.events.send(Event::Disconnected { user_initiated });
+        tracing::info!(
+            target: METRICS,
+            metric = "disconnected",
+            endpoint = %self.inner.server.endpoint,
+            user_initiated,
+            session_secs = self.inner.connected_at.elapsed().as_secs(),
+        );
+        self.inner.events.send(Event::Disconnected { user_initiated }, true);
+    }
+}
+
+/// The `tracing` target of the [metrics](self#metrics).
+pub(crate) const METRICS: &str = "steamwire::metrics";
+
+/// A request's `outcome` for the metrics, and Steam's result if it had one.
+pub(crate) fn outcome<T>(result: &Result<T>) -> (&'static str, Option<i32>) {
+    match result {
+        Ok(_) => ("ok", None),
+        Err(Error::Timeout) => ("timeout", None),
+        Err(e) => match e.result() {
+            Some(result) => ("steam", Some(result.0)),
+            None => ("error", None),
+        },
     }
 }
 

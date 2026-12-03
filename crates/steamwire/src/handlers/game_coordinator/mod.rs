@@ -9,6 +9,7 @@ use crate::protos::steam::CMsgGcClient;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::client::queue::{self, Item, QueueReceiver, QueueSender};
 use crate::client::SteamClient;
 use crate::enums::EMsg;
 use crate::error::{Error, Result};
@@ -58,7 +59,7 @@ impl GcMessage {
 #[derive(Debug, Default)]
 pub(crate) struct GcJobs {
     pending: Mutex<HashMap<u64, oneshot::Sender<GcMessage>>>,
-    routes: Mutex<HashMap<u32, mpsc::UnboundedSender<GcMessage>>>,
+    routes: Mutex<HashMap<u32, QueueSender<GcMessage>>>,
 }
 
 impl GcJobs {
@@ -89,7 +90,7 @@ impl GcJobs {
         let Some(route) = routes.get(&app_id) else {
             return false;
         };
-        if route.send(msg).is_ok() {
+        if route.send(msg, false) {
             return true;
         }
         // The subscription is gone: back to the events.
@@ -107,10 +108,14 @@ impl GcJobs {
 /// [`SteamClient::subscribe_gc`]: replies to [`SteamClient::call_gc`] still
 /// go to their call, and everything else from that GC comes here instead of
 /// [`Events`](crate::Events).
+///
+/// With [`Config::event_capacity`](crate::Config::event_capacity), messages
+/// past it are dropped and counted: see [`lagged`](Self::lagged).
 #[derive(Debug)]
 pub struct GcSubscription {
     app_id: u32,
-    rx: mpsc::UnboundedReceiver<GcMessage>,
+    rx: QueueReceiver<GcMessage>,
+    lagged: u64,
 }
 
 impl GcSubscription {
@@ -122,14 +127,64 @@ impl GcSubscription {
     /// The next message; `None` once the client disconnected, or another
     /// subscription for the same app replaced this one.
     pub async fn recv(&mut self) -> Option<GcMessage> {
-        self.rx.recv().await
+        loop {
+            match self.rx.recv().await? {
+                Item::Value(message) => return Some(message),
+                Item::Lagged(n) => self.lagged += n,
+            }
+        }
     }
 
     /// The next message if one is waiting, without waiting:
     /// [`TryRecvError::Empty`](mpsc::error::TryRecvError::Empty) if none is,
     /// `Disconnected` when [`recv`](Self::recv) would give `None`.
     pub fn try_recv(&mut self) -> std::result::Result<GcMessage, mpsc::error::TryRecvError> {
+        loop {
+            match self.rx.try_recv() {
+                None => return Err(mpsc::error::TryRecvError::Empty),
+                Some(None) => return Err(mpsc::error::TryRecvError::Disconnected),
+                Some(Some(Item::Value(message))) => return Ok(message),
+                Some(Some(Item::Lagged(n))) => self.lagged += n,
+            }
+        }
+    }
+
+    /// The next message, or where messages were dropped; `None` as `recv`.
+    #[cfg_attr(not(feature = "cs2"), allow(dead_code))]
+    pub(crate) async fn recv_item(&mut self) -> Option<Item<GcMessage>> {
+        self.rx.recv().await
+    }
+
+    /// As [`recv_item`](Self::recv_item) without waiting: `None` if nothing
+    /// waits, `Some(None)` once it ended.
+    #[cfg_attr(not(feature = "cs2"), allow(dead_code))]
+    pub(crate) fn try_recv_item(&mut self) -> Option<Option<Item<GcMessage>>> {
         self.rx.try_recv()
+    }
+
+    /// How many messages were dropped, unread, since the last call (only
+    /// with [`Config::event_capacity`](crate::Config::event_capacity)); they
+    /// came before the message read last. Whatever state they changed (an
+    /// inventory, say) must be asked for again.
+    pub fn lagged(&mut self) -> u64 {
+        std::mem::take(&mut self.lagged)
+    }
+
+    /// A subscription fed by the returned sender, for tests.
+    #[cfg(test)]
+    pub(crate) fn fake(app_id: u32, capacity: Option<usize>) -> (QueueSender<GcMessage>, Self) {
+        let (tx, rx) = queue::queue(capacity);
+        (tx, Self { app_id, rx, lagged: 0 })
+    }
+
+    /// How many messages wait unread.
+    pub fn len(&self) -> usize {
+        self.rx.len()
+    }
+
+    /// Whether no message waits.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -155,9 +210,9 @@ impl SteamClient {
     /// second subscription for the same app replaces the first, which then
     /// ends. Replies to [`call_gc`](Self::call_gc) still go to their call.
     pub fn subscribe_gc(&self, app_id: u32) -> GcSubscription {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = queue::queue(self.event_capacity());
         self.handler_state().gc_jobs.routes.lock().unwrap().insert(app_id, tx);
-        GcSubscription { app_id, rx }
+        GcSubscription { app_id, rx, lagged: 0 }
     }
 
     /// Sends a GC message as a job and waits for the reply that targets it.

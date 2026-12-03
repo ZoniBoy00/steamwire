@@ -34,10 +34,15 @@ impl Loopback {
     /// is skipped.
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
+        Self::with_config(&Config::default())
+    }
+
+    /// As [`new`](Self::new), with `config`'s settings for the client.
+    pub fn with_config(config: &Config) -> Self {
         let (outgoing, sent) = mpsc::unbounded_channel();
         let (incoming_tx, incoming) = mpsc::unbounded_channel();
         let conn = Connection { outgoing, incoming, local_ip: None };
-        let (client, events) = SteamClient::start(conn, CmServer::tcp("127.0.0.1:27017"), &Config::default());
+        let (client, events) = SteamClient::start(conn, CmServer::tcp("127.0.0.1:27017"), config);
         let mut loopback = Self { client, events, sent, incoming: Some(incoming_tx) };
         assert_eq!(loopback.try_sent().map(|p| p.emsg), Some(EMsg::ClientHello));
         loopback
@@ -64,8 +69,7 @@ impl Loopback {
     /// Takes the client's events, for code that reads them itself; the
     /// loopback's `events` is left empty.
     pub fn take_events(&mut self) -> Events {
-        let (_, rx) = mpsc::unbounded_channel();
-        std::mem::replace(&mut self.events, Events { rx })
+        std::mem::replace(&mut self.events, Events::empty())
     }
 
     /// Closes the connection from the server's side.

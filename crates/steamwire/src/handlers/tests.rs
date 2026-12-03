@@ -298,3 +298,35 @@ async fn gc_subscriptions_take_their_apps_messages() {
     let ended = tokio::time::timeout(std::time::Duration::from_secs(5), third.recv()).await;
     assert!(ended.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn a_full_event_queue_reports_the_lag_and_keeps_the_logoff() {
+    let config = crate::Config { event_capacity: Some(2), ..crate::Config::default() };
+    let mut steam = Loopback::with_config(&config);
+    for _ in 0..5 {
+        steam.receive_proto(ProtoMsg::new(
+            EMsg::ClientAccountInfo,
+            crate::protos::steam::CMsgClientAccountInfo::default(),
+        ));
+    }
+    steam.receive_proto(ProtoMsg::new(
+        EMsg::ClientLoggedOff,
+        crate::protos::steam::CMsgClientLoggedOff { eresult: Some(EResult::LoggedInElsewhere.0) },
+    ));
+    steam.close();
+    let mut seen = Vec::new();
+    while let Some(event) = steam.events.recv().await {
+        seen.push(match event {
+            Event::Message(packet) => format!("{:?}", packet.emsg),
+            Event::Lagged(n) => format!("lagged {n}"),
+            Event::Disconnected { .. } => "disconnected".to_string(),
+        });
+        if seen.last().map(String::as_str) == Some("disconnected") {
+            break;
+        }
+    }
+    assert_eq!(
+        seen,
+        ["EMsg::ClientAccountInfo", "EMsg::ClientAccountInfo", "lagged 3", "EMsg::ClientLoggedOff", "disconnected"]
+    );
+}
