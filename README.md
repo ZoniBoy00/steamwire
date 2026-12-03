@@ -39,7 +39,8 @@ async fn main() -> steamwire::Result<()> {
 
 | SteamKit2 | steamwire | Notes |
 |---|---|---|
-| `CMClient`, `SteamClient` | `client` | jobs, multi-part replies, heartbeats, `Multi` unpacking |
+| `CMClient`, `SteamClient` | `client` | jobs, multi-part replies, heartbeats, `Multi` unpacking; a dropped server is tried last, as in `CMClient` |
+| (not in SteamKit2) | `client::ReconnectingClient` | connects and logs on again after a drop, with backoff; node-steam-user's relog rules |
 | `TcpConnection`, `UdpConnection`, `WebSocketConnection`, `EnvelopeEncryptedConnection` | `net` | TCP and UDP share the encryption layer (`net/envelope.rs`) |
 | `Discovery/*`, `SteamDirectory`, `ContentServerDirectoryService` | `discovery`, `webapi` | `netfilter` servers serve TCP and UDP, as in SteamKit2 |
 | `SteamConfiguration` | `Config`, `WebApi::with_*` | protocol set, connection and job timeouts, HTTP client, Web API timeout |
@@ -259,7 +260,10 @@ requests that come too fast):
   tells what changed.
 
 It takes CS2's GC messages through `SteamClient::subscribe_gc(730)`, so the
-client's `Events` keep everything else. Tested offline against a fake game
+client's `Events` keep everything else. After a disconnect,
+`cs2.reconnect(&new_client)` greets the game coordinator again on the new
+connection and keeps the inventory: what changed meanwhile comes as item
+events, then `InventoryLoaded`. Tested offline against a fake game
 coordinator; `cargo run -p steamwire --features cs2 --example cs2_checks` makes
 read-only live checks (the account shows as in CS2 while it runs): the
 greeting, the inventory, the matchmaking stats and recent matches pass
@@ -362,10 +366,11 @@ break code that matches on them.
   and store purchases; and in `cs2`, CS2's game coordinator
   client (SteamKit2 has only the generic game coordinator handler). Not
   ported from SteamHelper-rs: its password web login (the CM auth sessions
-  replace it). `cs2` doesn't reconnect: SteamHelper-rs's client
-  reconnects and greets again, but steamwire has no reconnecting client, so
-  a disconnect ends the session (`Error::Closed`), and its subscription
-  channel never drops messages (no `Lagged` from it).
+  replace it). `cs2` doesn't reconnect by itself as SteamHelper-rs's
+  client does: a disconnect ends the session (`Error::Closed`) until
+  `Cs2::reconnect` goes on with the new client (from a
+  `ReconnectingClient`); its subscription channel never drops messages (no
+  `Lagged` from it).
 
 ## References
 

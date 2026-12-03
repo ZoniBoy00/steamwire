@@ -12,8 +12,8 @@ pub enum Error {
     /// [`Cs2::connect`](crate::cs2::Cs2::connect) needs a logged-on client.
     #[error("the client isn't logged on")]
     NotLoggedOn,
-    /// The client disconnected: the session can't go on. Connect again with a
-    /// new client.
+    /// The client disconnected: the session can't go on until
+    /// [`Cs2::reconnect`](crate::cs2::Cs2::reconnect) with a new client.
     #[error("the client disconnected")]
     Closed,
     /// The game coordinator didn't answer in time: the message type waited for.

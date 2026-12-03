@@ -1310,4 +1310,112 @@ mod connect {
         let (cs2, ()) = soon(async { tokio::join!(Cs2::connect(&client), steam_side) }).await;
         assert!(matches!(cs2, Err(Error::Refused { code: 5, .. })));
     }
+
+    /// A session on `steam`, welcomed with `items`.
+    async fn connected(steam: &mut Loopback, account: SteamId, items: &[CsoEconItem]) -> Cs2 {
+        let client = steam.client.clone();
+        let steam_side = async {
+            played_then_hello(steam).await;
+            steam.receive_gc(APP_ID, &GcPacket::proto(CLIENT_WELCOME, &welcome_with(account, items)));
+        };
+        let (cs2, ()) = soon(async { tokio::join!(Cs2::connect(&client), steam_side) }).await;
+        cs2.unwrap()
+    }
+
+    /// Reconnects `cs2` on `steam`, welcomed with `items`.
+    async fn reconnected(cs2: &mut Cs2, steam: &mut Loopback, account: SteamId, items: &[CsoEconItem]) -> Result<()> {
+        let client = steam.client.clone();
+        let steam_side = async {
+            // CS2 is played again on the new connection before the hello
+            assert_eq!(played_then_hello(steam).await, [vec![u64::from(APP_ID)]]);
+            steam.receive_gc(APP_ID, &GcPacket::proto(CLIENT_WELCOME, &welcome_with(account, items)));
+        };
+        let (result, ()) = soon(async { tokio::join!(cs2.reconnect(&client), steam_side) }).await;
+        result
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reconnects_and_tells_what_changed_meanwhile() {
+        let account = SteamId::from_u64(OWNER);
+        let mut old = Loopback::logged_on(account);
+        let mut cs2 = connected(&mut old, account, &[items::item(1), items::item(2)]).await;
+        assert_eq!(current_ids(&mut cs2), [1, 2]);
+
+        // a request waiting when the connection drops fails, and isn't sent again
+        let steam_side = async {
+            old.sent_gc().await;
+            old.close();
+        };
+        let (inspected, ()) = soon(async { tokio::join!(cs2.inspect(inventory(ASSET)), steam_side) }).await;
+        assert!(matches!(inspected, Err(Error::Closed)));
+        assert!(matches!(cs2.inventory(), Err(Error::Closed)));
+
+        let mut new = Loopback::logged_on(account);
+        reconnected(&mut cs2, &mut new, account, &[items::item(2), items::item(3)]).await.unwrap();
+        assert!(cs2.has_session());
+        assert_eq!(drain(&mut cs2), ["session lost", "unavailable", "welcomed", "removed 1", "acquired 3", "loaded"]);
+        assert_eq!(current_ids(&mut cs2), [2, 3]);
+        assert!(!std::iter::from_fn(|| new.try_sent()).any(|packet| packet.emsg == EMsg::ClientToGC));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reconnecting_reads_what_the_old_connection_left() {
+        let account = SteamId::from_u64(OWNER);
+        let mut old = Loopback::logged_on(account);
+        let mut cs2 = connected(&mut old, account, &[items::item(1)]).await;
+        // an item came, then the connection dropped, all unread
+        old.receive_gc(APP_ID, &GcPacket::proto(SO_CREATE, &object(1, &items::item(4), Some(account))));
+        old.close();
+
+        let mut new = Loopback::logged_on(account);
+        reconnected(&mut cs2, &mut new, account, &[items::item(1), items::item(4)]).await.unwrap();
+        assert_eq!(drain(&mut cs2), ["acquired 4", "session lost", "unavailable", "welcomed", "loaded"]);
+        assert_eq!(current_ids(&mut cs2), [1, 4]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reconnecting_to_another_account_starts_over() {
+        let account = SteamId::from_u64(OWNER);
+        let mut old = Loopback::logged_on(account);
+        let mut cs2 = connected(&mut old, account, &[items::item(1)]).await;
+        old.close();
+
+        let other = SteamId::from_account_id(77);
+        let mut new = Loopback::logged_on(other);
+        reconnected(&mut cs2, &mut new, other, &[items::item(5)]).await.unwrap();
+        // the new account's inventory is loaded whole, as on `connect`: no item events
+        assert_eq!(drain(&mut cs2), ["session lost", "unavailable", "welcomed", "loaded"]);
+        assert_eq!(current_ids(&mut cs2), [5]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reconnecting_needs_a_logged_on_client() {
+        let account = SteamId::from_u64(OWNER);
+        let mut old = Loopback::logged_on(account);
+        let mut cs2 = connected(&mut old, account, &[]).await;
+        old.close();
+        assert!(matches!(cs2.reconnect(&Loopback::new().client).await, Err(Error::NotLoggedOn)));
+
+        // and can be tried again
+        let mut new = Loopback::logged_on(account);
+        reconnected(&mut cs2, &mut new, account, &[]).await.unwrap();
+        assert!(cs2.has_session());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reconnecting_fails_if_the_new_connection_drops_too() {
+        let account = SteamId::from_u64(OWNER);
+        let mut old = Loopback::logged_on(account);
+        let mut cs2 = connected(&mut old, account, &[]).await;
+        old.close();
+
+        let mut new = Loopback::logged_on(account);
+        let client = new.client.clone();
+        let steam_side = async {
+            played_then_hello(&mut new).await;
+            new.close();
+        };
+        let (result, ()) = soon(async { tokio::join!(cs2.reconnect(&client), steam_side) }).await;
+        assert!(matches!(result, Err(Error::Closed)));
+    }
 }

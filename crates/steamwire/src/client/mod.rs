@@ -3,12 +3,14 @@
 mod config;
 mod events;
 mod job;
+mod reconnect;
 #[cfg(test)]
 pub(crate) mod testing;
 
 pub use config::Config;
 pub use events::{Event, Events};
 pub use job::JobReceiver;
+pub use reconnect::{is_transient, ReconnectEvent, ReconnectPolicy, ReconnectingClient, StopReason};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -513,6 +515,11 @@ impl SteamClient {
         self.inner.jobs.lock().unwrap().clear();
         self.inner.waiters.lock().unwrap().clear();
         self.handler_state().gc_jobs.clear_routes();
+        // As SteamKit2's CMClient: a server that dropped us goes to the back
+        // of the list, so the next connect tries another one first.
+        if !user_initiated {
+            self.inner.server_list.mark(&self.inner.server, ServerQuality::Bad);
+        }
         tracing::debug!(user_initiated, "disconnected");
         let _ = self.inner.events.send(Event::Disconnected { user_initiated });
     }

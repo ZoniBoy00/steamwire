@@ -7,6 +7,28 @@ All notable changes to the steamwire crates. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `client::ReconnectingClient`: connects and logs on again whenever the
+  connection drops, waiting longer after each failure
+  (`ReconnectPolicy`: 5 s doubling to 5 min, reset after a stable
+  session, optional attempt limit). It relogs after a logoff for Steam's
+  trouble (`ServiceUnavailable`, `TryAnotherCM`, …) but stops on
+  `LoggedInElsewhere`, `LogonSessionReplaced` and rejected tokens, as
+  node-steam-user does. Each logon is a new `SteamClient`
+  (`ReconnectEvent::LoggedOn`). The `bot` example uses it.
+- `Cs2::reconnect`: goes on with a CS2 session on a new client after a
+  disconnect, greeting the game coordinator again and keeping the
+  inventory, so what changed meanwhile comes as item events.
+
+### Changed
+
+- A server that drops the connection (not after a logoff or
+  `disconnect`) is marked bad in the server list, so the next connect tries
+  another one first, as SteamKit2's `CMClient` does.
+- Dev builds: line tables only and no incremental cache for `steamwire`,
+  which made each build write several GB.
+
 ## [0.1.1] - 2026-11-22
 
 ### Fixed

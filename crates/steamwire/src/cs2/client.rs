@@ -102,8 +102,8 @@ const LIVE_GAME_FOR_USER: u32 = ECsgoGcMsg::KEMsgGccStrike15V2MatchListRequestLi
 /// and [`with_timeout`](Self::with_timeout). One request at a time, per account: more accounts ask more.
 ///
 /// When the game coordinator says it has no session for the account, the next request greets it again before
-/// asking, as [`next_event`](Self::next_event) does while waiting. When the client disconnects, the session ends for
-/// good: requests and events fail with [`Error::Closed`]. Nothing runs in the background: the session's messages are
+/// asking, as [`next_event`](Self::next_event) does while waiting. When the client disconnects, requests and events fail
+/// with [`Error::Closed`] until [`reconnect`](Self::reconnect) goes on with a new client. Nothing runs in the background: the session's messages are
 /// read during requests and by [`next_event`](Self::next_event) and [`try_next_event`](Self::try_next_event); those
 /// a request doesn't wait for become [events](Cs2Event), kept until read (up to [`EVENT_CAPACITY`]).
 ///
@@ -239,6 +239,48 @@ impl Cs2 {
     /// [`GREET_TIMEOUT`], [`Error::Refused`] if the game coordinator refused the session, and [`Error::Closed`] once
     /// the client disconnected.
     pub async fn connect(client: &SteamClient) -> Result<Self> {
+        let (link, account) = Self::play(client)?;
+        let mut cs2 = Self::new(link, account);
+        cs2.greet().await?;
+        Ok(cs2)
+    }
+
+    /// Goes on with the session on `client`, a new connection logged on to the same account (such as one from a
+    /// [`ReconnectingClient`](crate::client::ReconnectingClient)), after the old one disconnected: plays CS2 and
+    /// greets the game coordinator again, as [`connect`](Self::connect) does.
+    ///
+    /// What the old connection still had is read first, as events. The session ends with it
+    /// ([`Cs2Event::SessionLost`], [`Cs2Event::InventoryUnavailable`]), and the new welcome brings it back
+    /// ([`Cs2Event::Welcomed`]): the inventory it carries is compared with the one kept, so what changed while
+    /// disconnected comes as item events, then [`Cs2Event::InventoryLoaded`] once [`inventory`](Self::inventory) is
+    /// current again. Requests that were waiting when the old connection dropped failed with [`Error::Closed`]; none
+    /// is sent again. On another account the session starts over, as a new one.
+    ///
+    /// Fails as `connect` does; it can be called again with the same or another client.
+    pub async fn reconnect(&mut self, client: &SteamClient) -> Result<()> {
+        let (link, account) = Self::play(client)?;
+        // what the old connection had left, then its end
+        while let Some(message) = self.link.try_recv() {
+            match self.handle(message) {
+                Ok(()) => {}
+                Err(Error::Closed) => break,
+                Err(error) => debug!("before reconnecting to CS2's game coordinator: {error}"),
+            }
+        }
+        self.link = link;
+        self.lose_session();
+        self.session = Session::Lost;
+        if account != self.account {
+            // nothing of the old account's is kept
+            self.account = account;
+            self.inventory = KeptInventory::default();
+            self.matchmaking_stats = None;
+        }
+        self.greet().await
+    }
+
+    /// Subscribes to CS2's game coordinator on `client` and plays CS2: the link, and the logged-on account.
+    fn play(client: &SteamClient) -> Result<(Link, SteamId)> {
         let account = client.steam_id().filter(|_| client.is_logged_on()).ok_or(Error::NotLoggedOn)?;
         // subscribed first, so that the welcome isn't missed
         let gc = client.subscribe_gc(APP_ID);
@@ -249,9 +291,7 @@ impl Cs2 {
                 ..Default::default()
             },
         ))?;
-        let mut cs2 = Self::new(Link::Client { client: client.clone(), gc }, account);
-        cs2.greet().await?;
-        Ok(cs2)
+        Ok((Link::Client { client: client.clone(), gc }, account))
     }
 
     fn new(link: Link, account: SteamId) -> Self {

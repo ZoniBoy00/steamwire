@@ -61,6 +61,13 @@ impl Loopback {
         loopback
     }
 
+    /// Takes the client's events, for code that reads them itself; the
+    /// loopback's `events` is left empty.
+    pub fn take_events(&mut self) -> Events {
+        let (_, rx) = mpsc::unbounded_channel();
+        std::mem::replace(&mut self.events, Events { rx })
+    }
+
     /// Closes the connection from the server's side.
     pub fn close(&mut self) {
         self.incoming = None;

@@ -1,6 +1,7 @@
 //! A long-running bot: logs on, answers friends' chat messages, and
 //! reconnects and logs on again whenever the connection drops, waiting
-//! longer after each failure (5 s, 10 s, … up to 5 min).
+//! longer after each failure (5 s, 10 s, … up to 5 min), with
+//! [`ReconnectingClient`]. Ctrl+C logs off.
 //!
 //! The first logon is by QR code. With `--token-file <path>` the refresh
 //! token is saved there, so later runs log on without the app until it
@@ -12,16 +13,17 @@
 //! ```
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use qrcode::render::unicode;
 use qrcode::QrCode;
+use steamwire::client::{ReconnectEvent, ReconnectPolicy, ReconnectingClient, StopReason};
 use steamwire::enums::{EChatEntryType, EPersonaState, EResult};
 use steamwire::handlers::auth::AuthSessionDetails;
 use steamwire::handlers::friends::FriendsCallback;
 use steamwire::handlers::user::LogOnDetails;
 use steamwire::handlers::Callback;
-use steamwire::{Config, Event, SteamClient, SteamId};
+use steamwire::{Config, SteamClient, SteamId};
 
 /// What logs on: the account name and its refresh token.
 #[derive(Clone)]
@@ -96,16 +98,15 @@ fn reply(client: &SteamClient, from: SteamId, message: &str) -> steamwire::Resul
     client.send_chat_message(from, EChatEntryType::ChatMsg, &answer)
 }
 
-/// One connection, from connecting to disconnecting. `Ok` means the bot was
-/// logged on, so the next reconnect starts with a short wait again.
-async fn run_once(store: &TokenStore, credentials: &mut Option<Credentials>) -> steamwire::Result<()> {
-    let (client, mut events) = SteamClient::connect(Config::default()).await?;
-    let current = match credentials.clone() {
+/// Logs `client` on: with the saved token, or by QR code first.
+async fn log_on(client: SteamClient, store: Arc<TokenStore>, credentials: Shared) -> steamwire::Result<()> {
+    let saved = credentials.lock().unwrap().clone();
+    let current = match saved {
         Some(current) => current,
         None => {
             let fresh = authenticate(&client).await?;
             store.save(&fresh);
-            *credentials = Some(fresh.clone());
+            *credentials.lock().unwrap() = Some(fresh.clone());
             fresh
         }
     };
@@ -118,35 +119,16 @@ async fn run_once(store: &TokenStore, credentials: &mut Option<Credentials>) -> 
         .await;
     if let Err(e) = &logged_on {
         if token_rejected(e) {
-            println!("Steam rejected the saved token; a new QR code comes next");
             store.forget();
-            *credentials = None;
+            *credentials.lock().unwrap() = None;
         }
     }
     println!("logged on as {}", logged_on?.steam_id.steam3());
-    client.set_persona_state(EPersonaState::Online)?;
-
-    while let Some(event) = events.recv().await {
-        match event {
-            Event::Message(packet) => {
-                if let Some(Callback::Friends(FriendsCallback::FriendMsg(msg))) = Callback::from_packet(&packet) {
-                    let text = String::from_utf8_lossy(msg.message()).trim_end_matches('\0').to_string();
-                    if msg.chat_entry_type() == EChatEntryType::ChatMsg.0 && !text.is_empty() {
-                        let from = SteamId::from_u64(msg.steamid_from());
-                        println!("{} says: {text}", from.steam3());
-                        reply(&client, from, &text)?;
-                    }
-                }
-            }
-            Event::Disconnected { user_initiated } => {
-                println!("disconnected (by us: {user_initiated})");
-                break;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+    // Each logon is a new session: the persona state is set again
+    client.set_persona_state(EPersonaState::Online)
 }
+
+type Shared = Arc<Mutex<Option<Credentials>>>;
 
 #[tokio::main]
 async fn main() {
@@ -161,26 +143,57 @@ async fn main() {
             }
         }
     }
-    let store = TokenStore { path };
-    let mut credentials = store.load();
+    let store = Arc::new(TokenStore { path });
+    let credentials: Shared = Arc::new(Mutex::new(store.load()));
 
-    const FIRST: Duration = Duration::from_secs(5);
-    const MAX: Duration = Duration::from_secs(300);
-    let mut wait = FIRST;
     loop {
-        let delay = match run_once(&store, &mut credentials).await {
-            Ok(()) => {
-                wait = FIRST;
-                FIRST
-            }
-            Err(e) => {
-                println!("{e}");
-                let delay = wait;
-                wait = (wait * 2).min(MAX);
-                delay
+        let (store, shared) = (store.clone(), credentials.clone());
+        let mut bot = ReconnectingClient::start(Config::default(), ReconnectPolicy::default(), move |client| {
+            log_on(client, store.clone(), shared.clone())
+        });
+        let reason = loop {
+            let event = tokio::select! {
+                event = bot.recv() => event,
+                _ = tokio::signal::ctrl_c() => {
+                    bot.stop();
+                    continue;
+                }
+            };
+            match event {
+                Some(ReconnectEvent::Message(packet)) => {
+                    let Some(client) = bot.client() else { continue };
+                    if let Some(Callback::Friends(FriendsCallback::FriendMsg(msg))) = Callback::from_packet(&packet) {
+                        let text = String::from_utf8_lossy(msg.message()).trim_end_matches('\0').to_string();
+                        if msg.chat_entry_type() == EChatEntryType::ChatMsg.0 && !text.is_empty() {
+                            let from = SteamId::from_u64(msg.steamid_from());
+                            println!("{} says: {text}", from.steam3());
+                            if let Err(e) = reply(&client, from, &text) {
+                                println!("could not answer: {e}");
+                            }
+                        }
+                    }
+                }
+                Some(ReconnectEvent::Disconnected) => println!("disconnected"),
+                Some(ReconnectEvent::Retrying { delay, error, .. }) => {
+                    if let Some(e) = error {
+                        println!("{e}");
+                    }
+                    println!("reconnecting in {} s (Ctrl+C quits)", delay.as_secs());
+                }
+                Some(ReconnectEvent::Stopped(reason)) => break reason,
+                Some(_) => {}
+                None => return,
             }
         };
-        println!("reconnecting in {} s (Ctrl+C quits)", delay.as_secs());
-        tokio::time::sleep(delay).await;
+        match reason {
+            // The token was dropped in `log_on`: start over with a QR code
+            StopReason::LogOnFailed(e) if token_rejected(&e) => {
+                println!("Steam rejected the saved token; a new QR code comes next");
+            }
+            reason => {
+                println!("stopped: {reason:?}");
+                return;
+            }
+        }
     }
 }

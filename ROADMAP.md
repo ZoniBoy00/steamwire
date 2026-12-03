@@ -6,13 +6,6 @@ promise of an API; items move as they're done or dropped.
 
 ## 0.2.0: long-running bots and services
 
-- **Reconnecting, opt-in, in the library.** The `bot` example's loop as a
-  feature of `SteamClient`: after a disconnect pick another CM, log on again
-  and restore the subscriptions. Requests in flight end with a clear error;
-  trades and purchases are never resent.
-- **Recovering a `Cs2` session.** Greet the game coordinator again, fetch a
-  fresh inventory and tell the consumer when its cache is current again.
-  Test a disconnect during a pending request and during an inventory update.
 - **Bounded event queues.** Decide what happens when a consumer falls
   behind: ordinary events report the overflow; a lost CS2 inventory update
   needs a fresh snapshot so the app doesn't go on with stale data.
@@ -57,6 +50,10 @@ Steam Guard app confirmation or code; `community_checks` passes; and
 which CS2's game coordinator didn't answer (not counted). Still not run
 live, all read-only and optional:
 
+- The `bot` example over a dropped connection (pull the network for a
+  minute): `ReconnectingClient` waits, logs on again and answers again;
+  and `Cs2::reconnect` against the live game coordinator (no live check
+  calls it yet).
 - `community_checks -- --mafile <path>`: the pending confirmations.
 - `cs2_checks -- --inspect <link> --profile <friend's steam64> --match
   <CSGO-…>`: inspecting, a friend's profile and a match by share code.
