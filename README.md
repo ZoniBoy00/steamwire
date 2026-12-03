@@ -16,7 +16,7 @@ coordinator (feature `cs2`):
 
 ```toml
 [dependencies]
-steamwire = { version = "0.1", features = ["community", "cs2"] }
+steamwire = { version = "0.2", features = ["community", "cs2"] }
 ```
 
 ```rust
@@ -282,7 +282,7 @@ greeting, the inventory, the matchmaking stats and recent matches pass
   the system (SChannel, Secure Transport, OpenSSL on Linux).
 - `rustls`: rustls with the platform's certificate store instead, so no
   system TLS library is needed (static and musl builds):
-  `steamwire = { version = "0.1", default-features = false, features = ["rustls"] }`.
+  `steamwire = { version = "0.2", default-features = false, features = ["rustls"] }`.
 
 Without either, TCP and UDP connections still work, but WebSocket and HTTPS
 don't.

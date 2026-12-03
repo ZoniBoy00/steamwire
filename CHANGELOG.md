@@ -7,6 +7,8 @@ All notable changes to the steamwire crates. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Added
 
 - `client::ReconnectingClient`: connects and logs on again whenever the
