@@ -25,7 +25,8 @@ All notable changes to the steamwire crates. The format follows
   removed files, chunks to reuse or download: the dry run);
   `DepotDownloader` carries it out with a progress callback, copies chunks
   already on disk, resumes a file cut off, checks every file's SHA-1 and
-  deletes files gone from the depot. `ChunkSource` lets chunks come from
+  deletes files gone from the depot; `manifest_on_disk` is the manifest to
+  keep after a filtered run. `ChunkSource` lets chunks come from
   elsewhere than the CDN.
 - `steamwire-tools depot`: the depot downloader's CLI, with `--filter`,
   `--dry-run`, `--branch` and `--manifest`. The `depot_download` example

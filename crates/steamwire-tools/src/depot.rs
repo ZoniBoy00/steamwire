@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use steamwire::cdn::depot::{CdnChunks, FileChange};
+use steamwire::cdn::depot::{manifest_on_disk, CdnChunks, FileChange};
 use steamwire::cdn::{CdnClient, DepotDownloader, DepotManifest, DepotPlan, Progress, Server};
 use steamwire::{Config, SteamClient};
 use steamwire_tools::glob;
@@ -131,14 +131,15 @@ async fn download(options: Options) -> steamwire::Result<()> {
                 print!("\r{:5.1}%", done as f64 * 100.0 / total.max(1) as f64);
                 let _ = std::io::stdout().flush();
             }
-            Progress::UpToDate { name } => done += plan_size(&plan, name),
+            Progress::UpToDate { size, .. } => done += size,
             Progress::FileWritten { name, downloaded } => println!("\r{name} ({downloaded} bytes downloaded)"),
             Progress::Deleted { name } => println!("deleted {name}"),
             _ => {}
         })
         .await?;
     fs::create_dir_all(saved.parent().expect("a parent"))?;
-    manifest.save_to_file(&saved)?;
+    // what's on disk now: the files kept are the new ones, the others as they were
+    manifest_on_disk(old.as_ref(), &manifest, keep).save_to_file(&saved)?;
     println!(
         "done in {:.1?}: {} written ({} bytes downloaded, {} copied), {} up to date, {} deleted, {} symlinks skipped",
         started.elapsed(),
@@ -150,10 +151,6 @@ async fn download(options: Options) -> steamwire::Result<()> {
         summary.symlinks_skipped,
     );
     Ok(())
-}
-
-fn plan_size(plan: &DepotPlan, name: &str) -> u64 {
-    plan.files.iter().find(|f| f.file.file_name == name).map_or(0, |f| f.file.total_size)
 }
 
 /// The branch's manifest ID, from the app's product info.

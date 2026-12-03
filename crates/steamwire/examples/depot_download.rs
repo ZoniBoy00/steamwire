@@ -19,7 +19,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use steamwire::cdn::depot::CdnChunks;
+use steamwire::cdn::depot::{manifest_on_disk, CdnChunks};
 use steamwire::cdn::{CdnClient, DepotDownloader, DepotManifest, DepotPlan, Progress, Server};
 use steamwire::{Config, Error, SteamClient};
 
@@ -100,7 +100,7 @@ async fn main() -> steamwire::Result<()> {
         })
         .await?;
     fs::create_dir_all(saved.parent().expect("a parent"))?;
-    manifest.save_to_file(&saved)?;
+    manifest_on_disk(old.as_ref(), &manifest, |_| true).save_to_file(&saved)?;
 
     println!(
         "done in {:.1?}: {} files written ({} bytes downloaded), {} up to date, {} deleted",

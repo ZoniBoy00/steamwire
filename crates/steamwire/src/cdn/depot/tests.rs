@@ -209,7 +209,7 @@ async fn resumes_a_file_cut_off() {
     let downloader = DepotDownloader::with_source(source).with_parallel(1);
     assert!(matches!(downloader.download(&dir, &plan, |_| {}).await, Err(Error::HttpStatus(503))));
     assert!(!dir.join("big.bin").exists());
-    assert!(dir.join(format!("big.{PARTIAL_EXTENSION}")).exists());
+    assert!(dir.join(format!("big.bin.{PARTIAL_EXTENSION}")).exists());
 
     // the next run takes what the cut-off one wrote
     let downloader = DepotDownloader::with_source(Memory::with(&[A, B, C, D]));
@@ -217,7 +217,7 @@ async fn resumes_a_file_cut_off() {
     assert_eq!(downloader.source().asked(), [D.to_vec()]);
     assert_eq!(summary.reused_bytes, (A.len() + B.len() + C.len()) as u64);
     assert_eq!(fs::read(dir.join("big.bin")).unwrap(), [A, B, C, D].concat());
-    assert!(!dir.join(format!("big.{PARTIAL_EXTENSION}")).exists());
+    assert!(!dir.join(format!("big.bin.{PARTIAL_EXTENSION}")).exists());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -251,8 +251,41 @@ async fn a_file_that_doesnt_match_its_hash_is_dropped() {
     let downloader = DepotDownloader::with_source(Memory { corrupt: true, ..Memory::with(&[A]) });
     assert!(matches!(downloader.download(&dir, &plan, |_| {}).await, Err(Error::InvalidData(_))));
     assert!(!dir.join("x.bin").exists());
-    assert!(!dir.join(format!("x.{PARTIAL_EXTENSION}")).exists());
+    assert!(!dir.join(format!("x.bin.{PARTIAL_EXTENSION}")).exists());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_filtered_update_keeps_the_rest_for_the_next_one() {
+    let dir = temp_dir("filtered");
+    let (v1, v2) = (version_1(), version_2());
+    let all = |_: &str| true;
+    let plan = DepotPlan::new(None, &v1, all);
+    DepotDownloader::with_source(Memory::with(&[A, B, C, D])).download(&dir, &plan, |_| {}).await.unwrap();
+    let on_disk = manifest_on_disk(None, &v1, all);
+    assert_eq!(on_disk.files, v1.files);
+
+    // only b.txt is updated: the rest stays as v1 had it
+    let only_b = |name: &str| name == "b.txt";
+    let plan = DepotPlan::new(Some(&on_disk), &v2, only_b);
+    DepotDownloader::with_source(Memory::with(&[C, E])).download(&dir, &plan, |_| {}).await.unwrap();
+    let on_disk = manifest_on_disk(Some(&on_disk), &v2, only_b);
+    let names: Vec<_> = on_disk.files.iter().map(|f| f.file_name.as_str()).collect();
+    assert_eq!(names, ["b.txt", "bin", "bin/a.dll", "gone.txt"]);
+    assert!(dir.join("gone.txt").exists());
+
+    // the next full update still deletes gone.txt and writes new.txt
+    let plan = DepotPlan::new(Some(&on_disk), &v2, all);
+    assert_eq!(plan.removed, ["gone.txt"]);
+    assert_eq!(names_of(plan.files_to_write()), ["new.txt"]);
+    let summary = DepotDownloader::with_source(Memory::with(&[F, B])).download(&dir, &plan, |_| {}).await.unwrap();
+    assert_eq!((summary.written, summary.deleted), (1, 1));
+    assert!(!dir.join("gone.txt").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn names_of<'a>(files: impl Iterator<Item = &'a FilePlan>) -> Vec<&'a str> {
+    files.map(|f| f.file.file_name.as_str()).collect()
 }
 
 #[test]

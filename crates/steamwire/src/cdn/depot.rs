@@ -9,7 +9,8 @@
 //! already on disk (in the file at the same place, in the old version of any
 //! file, or in a download that was cut off) are copied rather than
 //! downloaded, the rest comes from the CDN several at a time, every file is
-//! checked by SHA-1, and files no longer in the depot are deleted.
+//! checked by SHA-1, and files no longer in the depot are deleted. Then
+//! [`manifest_on_disk`] is the manifest to keep for the next update.
 //!
 //! ```no_run
 //! # async fn run(client: steamwire::SteamClient, manifest: steamwire::cdn::DepotManifest,
@@ -47,8 +48,9 @@ use super::{CdnClient, ChunkData, DepotManifest, FileData, Server};
 use crate::enums::EDepotFileFlag;
 use crate::error::{Error, Result};
 
-/// The extension of a file being written; it's renamed once its SHA-1
-/// matches, and its chunks are reused if the download is cut off.
+/// The extension added to a file's name while it's written; it's renamed
+/// once its SHA-1 matches, and its chunks are reused if the download is cut
+/// off.
 pub const PARTIAL_EXTENSION: &str = "steamwire-partial";
 
 /// What happens to a file of the new manifest.
@@ -168,17 +170,11 @@ impl DepotPlan {
         self.files.iter().filter(|f| f.change != FileChange::Unchanged)
     }
 
-    /// The bytes to download from the CDN (compressed), each chunk counted
-    /// once: at most, if the old files on disk have what the old manifest
-    /// says; files damaged on disk take more.
+    /// The bytes to download from the CDN (compressed), if the files on
+    /// disk are what the old manifest says; files damaged on disk take more.
+    /// A chunk new in several files is downloaded for each.
     pub fn download_size(&self) -> u64 {
-        let mut seen = HashSet::new();
-        self.files
-            .iter()
-            .flat_map(|f| &f.downloaded)
-            .filter(|c| seen.insert(c.chunk_id.as_slice()))
-            .map(|c| u64::from(c.compressed_length))
-            .sum()
+        self.files.iter().flat_map(|f| &f.downloaded).map(|c| u64::from(c.compressed_length)).sum()
     }
 
     /// The size of the files the new manifest has, for the names kept.
@@ -224,6 +220,8 @@ pub enum Progress<'a> {
     UpToDate {
         /// Its name.
         name: &'a str,
+        /// Its size.
+        size: u64,
     },
     /// A file no longer in the depot was deleted.
     Deleted {
@@ -360,7 +358,7 @@ impl<S: ChunkSource> DepotDownloader<S> {
             let path = local_path(dir, &file.file_name)?;
             if is_file_current(&path, file).await {
                 summary.up_to_date += 1;
-                progress(Progress::UpToDate { name: &file.file_name });
+                progress(Progress::UpToDate { name: &file.file_name, size: file.total_size });
                 continue;
             }
             progress(Progress::FileStarted { name: &file.file_name, size: file.total_size });
@@ -396,7 +394,7 @@ impl<S: ChunkSource> DepotDownloader<S> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let partial = path.with_extension(PARTIAL_EXTENSION);
+        let partial = partial_path(path);
         let mut out = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&partial)?;
         out.set_len(file.total_size)?;
 
@@ -453,6 +451,40 @@ impl<S: ChunkSource> DepotDownloader<S> {
         fs::rename(&partial, path)?;
         Ok((downloaded, reused))
     }
+}
+
+/// The manifest of what's in the directory once a plan made with `keep` was
+/// carried out: `new`'s files that `keep` keeps, and `old`'s others, left as
+/// they were. Save it as the next plan's `old`: saving `new` after a
+/// filtered download would claim files that weren't written, and the files
+/// they replace would never be deleted.
+pub fn manifest_on_disk(
+    old: Option<&DepotManifest>,
+    new: &DepotManifest,
+    keep: impl Fn(&str) -> bool,
+) -> DepotManifest {
+    let mut files: Vec<FileData> = new.files.iter().filter(|f| keep(&f.file_name)).cloned().collect();
+    files.extend(old.into_iter().flat_map(|m| &m.files).filter(|f| !keep(&f.file_name)).cloned());
+    DepotManifest {
+        total_uncompressed_size: files.iter().map(|f| f.total_size).sum(),
+        total_compressed_size: files.iter().flat_map(|f| &f.chunks).map(|c| u64::from(c.compressed_length)).sum(),
+        files,
+        filenames_encrypted: false,
+        depot_id: new.depot_id,
+        manifest_gid: new.manifest_gid,
+        creation_time: new.creation_time,
+        encrypted_crc: 0,
+    }
+}
+
+/// Where `path` is written before it's checked: `path` with
+/// [`PARTIAL_EXTENSION`] added (not replacing its own, so that `a.dll` and
+/// `a.pdb` don't share one).
+fn partial_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".");
+    name.push(PARTIAL_EXTENSION);
+    PathBuf::from(name)
 }
 
 /// The local path of a manifest file name, refusing names that would leave
