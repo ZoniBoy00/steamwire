@@ -65,6 +65,7 @@ async fn main() -> steamwire::Result<()> {
 | (SteamHelper-rs CS2 share codes) | `types::ShareCode` | `CSGO-…` match share codes and download links |
 | NetHookAnalyzer2 | `steamwire-tools nethook` | a CLI tree view instead of the WinForms GUI |
 | ProtobufDumper | `steamwire-tools dump-protos` | custom options included; output recompiles with protoc |
+| DepotDownloader (SteamRE) | `cdn::depot`, `steamwire-tools depot` | plan (the dry run) and download; updates in place, resumes, file filters |
 | NetHook2 | `steamwire-nethook` | Windows DLL, adapted from steamkit-rs (see below) |
 | SteamLanguageParser | `crates/steamwire/build/steamd.rs` | generates the enums and `Msg*` structs at build time |
 | ProtobufGen | `protos` (prost-build at build time) | |
@@ -85,7 +86,7 @@ crates/
       discovery/        CM server list and providers
       messages/         headers, Packet, ProtoMsg, ClientMsg, GC messages
       handlers/         one module per SteamKit2 handler
-      cdn/              CDN client, depot manifests, chunks
+      cdn/              CDN client, depot manifests, chunks, whole-depot downloads
       types/            SteamId, GameId, GlobalId, JobId, KeyValues
       util/             LZMA, VZip/VZstd/zip, crypto, IP helpers, machine ID
       webapi/           Web API client and CM directory
@@ -101,7 +102,7 @@ crates/
     tests/              CDN fixtures (tests/data/cdn), PICS captures (tests/data/pics),
                         SteamKit2 VZip output (tests/data/vzip), parser robustness tests,
                         the web side against a local server (community_*)
-  steamwire-tools/      NetHook analyzer and protobuf dumper (library + CLI)
+  steamwire-tools/      NetHook analyzer, protobuf dumper (library + CLI), depot downloader CLI
   steamwire-nethook/    NetHook2 DLL (Windows only)
 fuzz/                   cargo-fuzz targets (not in the workspace)
 ```
@@ -141,6 +142,12 @@ cargo run -p steamwire-tools -- nethook path/to/dump --emsg ClientLogOnResponse
 
 # Recover the .proto files compiled into a binary.
 cargo run -p steamwire-tools -- dump-protos "C:/Program Files (x86)/Steam/steamclient64.dll" -o protos
+
+# Download or update a free depot (Spacewar's): see what would change, then
+# only its DLLs, then all of it.
+cargo run --release -p steamwire-tools -- depot 480 481 spacewar --dry-run
+cargo run --release -p steamwire-tools -- depot 480 481 spacewar --filter "*.dll"
+cargo run --release -p steamwire-tools -- depot 480 481 spacewar
 ```
 
 `steamwire-nethook` builds `steamwire_nethook.dll`, which is injected into a

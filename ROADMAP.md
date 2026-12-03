@@ -15,10 +15,6 @@ promise of an API; items move as they're done or dropped.
 
 ## Tools built from the examples
 
-- **Depot downloader, library and CLI.** Make the parallel download and the
-  reuse of existing chunks in `depot_download` a public API, plus resuming,
-  progress, file filters and a dry run that shows what an update would
-  download or delete.
 - **CS2 inspect and match tool**: an inspect link or share code in, JSON
   out. Items in a link decode locally; the rest asks the game coordinator.
 - **CS2 inventory export and diff**: snapshots, added and removed items and
@@ -54,6 +50,9 @@ live, all read-only and optional:
   minute): `ReconnectingClient` waits, logs on again and answers again;
   and `Cs2::reconnect` against the live game coordinator (no live check
   calls it yet).
+- `steamwire-tools depot 480 481 <dir>` (anonymous, Spacewar): a first
+  download, `--dry-run` and an update, `--filter`, and a run cut off with
+  Ctrl+C then resumed.
 - `community_checks -- --mafile <path>`: the pending confirmations.
 - `cs2_checks -- --inspect <link> --profile <friend's steam64> --match
   <CSGO-…>`: inspecting, a friend's profile and a match by share code.

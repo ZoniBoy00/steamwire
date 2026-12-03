@@ -28,6 +28,7 @@ cargo run -p steamwire --features cs2 --example cs2_checks  # user's account (QR
 cargo run -p steamwire --example account_changes # two of the user's accounts; changes them (see its docs; --refriend re-adds the friend)
 cargo run -p steamwire-tools -- nethook <dump-dir> [--seq N] [--emsg NAME]
 cargo run -p steamwire-tools -- dump-protos <binary>... -o <dir>
+cargo run -p steamwire-tools -- depot <app> <depot> [dir] [--filter PATTERN] [--dry-run]   # live, anonymous
 ```
 
 `RUST_LOG=steamwire=trace` logs every message; `NETHOOK=1` on the `anonymous`
@@ -64,7 +65,8 @@ contain the user's public IP: never commit them or use them as fixtures.
   (`client::testing::Loopback`). Connecting plays CS2 on the account: never run it live on
   the user's account without their OK for that run.
 - `steamwire-tools`: the NetHook analyzer (dynamic decoding via prost-reflect
-  over the descriptor sets) and the ProtobufDumper (library + CLI).
+  over the descriptor sets) and the ProtobufDumper (library + CLI), and the
+  depot downloader's CLI over `steamwire::cdn::depot`.
 - `steamwire-nethook`: Windows-only NetHook2 DLL adapted from
   CottonIndustries/steamkit-rs (LGPL); empty on other targets. Treat it as
   vendored: don't restyle it, and never inject it into the user's running
@@ -84,7 +86,11 @@ contain the user's public IP: never commit them or use them as fixtures.
   the `NetworkListener`, updates the handler caches (`handlers::HandlerState`),
   completes jobs (request/response matched by job ID, via `call`), and sends
   everything else out as events. Requests are `async fn`s that resolve to
-  their response, instead of SteamKit2's callback manager.
+  their response, instead of SteamKit2's callback manager. One client is one
+  connection; `client/reconnect.rs` (`ReconnectingClient`, not in SteamKit2)
+  connects and logs on again after a drop, a new `SteamClient` each time
+  (`Cs2::reconnect` moves a CS2 session over). Its tests inject the connector
+  and run on loopbacks under paused time.
 - **Handlers** (`handlers/<name>/`): one module per SteamKit2 handler, each
   adding methods to `SteamClient` through `impl SteamClient` blocks. Unified
   messages go through `call_service("Service.Method#1", request)`; the typed
@@ -99,7 +105,9 @@ contain the user's public IP: never commit them or use them as fixtures.
 - **Messages** (`messages/`): `Packet` (parsed header + body bytes),
   `ProtoMsg<T>` / `ClientMsg<T>` for sending, GC packets in `gc.rs`.
 - **Other modules**:
-  - `cdn/`: manifests (protobuf and binary v4) and chunks.
+  - `cdn/`: manifests (protobuf and binary v4) and chunks; `depot.rs`
+    downloads whole depots (`DepotPlan` from two manifests, then
+    `DepotDownloader`; tested against an in-memory `ChunkSource`).
   - `util/`:
     - LZMA decoder and encoder (`lzma_encoder.rs`, the LZMA SDK's C#
       encoder) ported from SteamKit2, VZip/VZstd/delta; `vzip_compress`

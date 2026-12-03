@@ -1,4 +1,7 @@
-//! `steamwire-tools`: the NetHook analyzer and the protobuf dumper.
+//! `steamwire-tools`: the NetHook analyzer, the protobuf dumper and the depot
+//! downloader.
+
+mod depot;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,12 +19,17 @@ usage:
       writes them as .proto files, by default to a directory named after
       the first binary.";
 
+fn usage() -> String {
+    format!("{USAGE}\n{}", depot::USAGE)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("nethook") => nethook(&args[1..]),
         Some("dump-protos") => dump_protos(&args[1..]),
-        _ => Err(USAGE.to_owned()),
+        Some("depot") => depot::run(&args[1..]),
+        _ => Err(usage()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

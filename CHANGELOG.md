@@ -20,6 +20,16 @@ All notable changes to the steamwire crates. The format follows
 - `Cs2::reconnect`: goes on with a CS2 session on a new client after a
   disconnect, greeting the game coordinator again and keeping the
   inventory, so what changed meanwhile comes as item events.
+- `cdn::depot`: whole-depot downloads as a library. `DepotPlan` compares the
+  old and new manifests for the files a filter keeps (added, changed and
+  removed files, chunks to reuse or download: the dry run);
+  `DepotDownloader` carries it out with a progress callback, copies chunks
+  already on disk, resumes a file cut off, checks every file's SHA-1 and
+  deletes files gone from the depot. `ChunkSource` lets chunks come from
+  elsewhere than the CDN.
+- `steamwire-tools depot`: the depot downloader's CLI, with `--filter`,
+  `--dry-run`, `--branch` and `--manifest`. The `depot_download` example
+  is now a thin layer over `cdn::depot`.
 
 ### Changed
 
