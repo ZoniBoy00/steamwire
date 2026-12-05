@@ -194,3 +194,95 @@ fn nethook_pics_captures() {
     let buffer = tree.find("buffer: KeyValues").expect("parsed buffer");
     assert!(buffer.find("\"name\": \"Spacewar\"").is_some(), "{buffer}");
 }
+
+/// A dump with what must not be shared, redacted: everything still decodes,
+/// and nothing sensitive is left, in Multi messages too.
+#[test]
+fn nethook_redaction() {
+    use steamwire::protos::steam::{c_msg_ip_address, CMsgClientLogonResponse, CMsgIpAddress};
+    use steamwire_tools::nethook::RedactOptions;
+
+    let dir = temp_dir("redact-in");
+    let out = temp_dir("redact-out");
+    let listener = NetHookListener::with_directory(&dir).unwrap();
+    let ip = |v4: u32| Some(CMsgIpAddress { ip: Some(c_msg_ip_address::Ip::V4(v4)) });
+
+    let mut logon = ProtoMsg::new(
+        EMsg::ClientLogon,
+        CMsgClientLogon {
+            account_name: Some("someone".into()),
+            password: Some("hunter2".into()),
+            access_token: Some("eyJ.secret.token".into()),
+            machine_id: Some(b"MACHINEID".to_vec()),
+            machine_name: Some("DESKTOP-NAME".into()),
+            public_ip: ip(0x0a0b0c0d),
+            protocol_version: Some(65581),
+            ..Default::default()
+        },
+    );
+    logon.header.steamid = Some(76561198000000001);
+    listener.on_outgoing(EMsg::ClientLogon, &logon.encode());
+
+    let response = ProtoMsg::new(
+        EMsg::ClientLogOnResponse,
+        CMsgClientLogonResponse {
+            eresult: Some(1),
+            public_ip: ip(0x0a0b0c0d),
+            ip_country_code: Some("FI".into()),
+            heartbeat_seconds: Some(9),
+            ..Default::default()
+        },
+    )
+    .encode();
+    let mut raw = (response.len() as u32).to_le_bytes().to_vec();
+    raw.extend_from_slice(&response);
+    let multi = ProtoMsg::new(EMsg::Multi, CMsgMulti { size_unzipped: Some(0), message_body: Some(raw) });
+    listener.on_incoming(EMsg::Multi, &multi.encode());
+
+    // a protobuf message of a type nobody knows can't be checked
+    let unknown =
+        [&(1u32 | 0x8000_0000).to_le_bytes()[..], &0i32.to_le_bytes(), &[0x0a, 0x03, b'a', b'b', b'c']].concat();
+    listener.on_incoming(EMsg(1), &unknown);
+
+    let analyzer = Analyzer::new();
+    let dump = Dump::load(&dir).unwrap();
+    let options = RedactOptions { steam_ids: true };
+    let mut kept = Vec::new();
+    for item in &dump.items {
+        match analyzer.redact(&item.read().unwrap(), options) {
+            Ok(data) => kept.push(data),
+            Err(e) => assert_eq!(item.emsg, EMsg(1), "{e}"),
+        }
+    }
+    assert_eq!(kept.len(), 2);
+    for data in &kept {
+        for secret in [&b"someone"[..], b"hunter2", b"eyJ", b"MACHINEID", b"DESKTOP-NAME", &0x0a0b0c0du32.to_le_bytes()]
+        {
+            assert!(!data.windows(secret.len()).any(|w| w == secret), "{:?} left", String::from_utf8_lossy(secret));
+        }
+        assert!(!data.windows(8).any(|w| w == 76561198000000001u64.to_le_bytes()), "Steam ID left");
+    }
+    let logon = analyzer.message(&kept[0]);
+    assert!(logon.find("account_name: \"<redacted>\"").is_some(), "{logon}");
+    assert!(logon.find("protocol_version: 65581").is_some(), "{logon}");
+    let multi = analyzer.message(&kept[1]);
+    assert!(multi.find("heartbeat_seconds: 9").is_some(), "{multi}");
+    assert!(multi.find("ip_country_code: \"<redacted>\"").is_some(), "{multi}");
+
+    // the CLI writes the copy, leaving out what it couldn't check
+    let status =
+        Command::new(env!("CARGO_BIN_EXE_steamwire-tools")).arg("nethook-redact").args([&dir, &out]).output().unwrap();
+    assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+    assert_eq!(Dump::load(&out).unwrap().items.len(), 2);
+
+    let listing = Command::new(env!("CARGO_BIN_EXE_steamwire-tools"))
+        .args(["nethook".as_ref(), out.as_os_str(), "--json".as_ref(), "--emsg".as_ref(), "logon".as_ref()])
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&listing.stdout).unwrap();
+    assert_eq!(json[0]["emsg"], "ClientLogon");
+    assert!(json[0]["tree"]["label"].as_str().unwrap().starts_with("ClientLogon"));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&out).unwrap();
+}

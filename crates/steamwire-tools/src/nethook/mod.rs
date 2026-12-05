@@ -3,12 +3,27 @@
 //! written by NetHook2 or [`steamwire::NetHookListener`].
 
 mod decode;
+mod redact;
 
 use std::path::{Path, PathBuf};
 
 pub use decode::Analyzer;
+pub use redact::RedactOptions;
 
+use bytes::Bytes;
+use steamwire::messages::{Header, Packet};
 use steamwire::EMsg;
+
+/// The job IDs in a message's header, source then target, those set only.
+pub fn job_ids(data: &[u8]) -> Vec<u64> {
+    let Ok(packet) = Packet::parse(Bytes::copy_from_slice(data)) else { return Vec::new() };
+    let (source, target) = match &packet.header {
+        Header::Plain(h) => (h.source_job.0, h.target_job.0),
+        Header::Extended(h) => (h.source_job.0, h.target_job.0),
+        Header::Proto(h) => (h.jobid_source(), h.jobid_target()),
+    };
+    [source, target].into_iter().filter(|&id| id != u64::MAX).collect()
+}
 
 /// Which way a message went, seen from the client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

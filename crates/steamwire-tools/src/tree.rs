@@ -30,6 +30,17 @@ impl Node {
         self.children.iter().find_map(|c| c.find(prefix))
     }
 
+    /// The tree as JSON: `{"label": ..., "children": [...]}`, without
+    /// `children` for a leaf.
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut object = serde_json::Map::new();
+        object.insert("label".into(), self.label.clone().into());
+        if !self.children.is_empty() {
+            object.insert("children".into(), self.children.iter().map(Node::to_json).collect());
+        }
+        object.into()
+    }
+
     fn write(&self, f: &mut fmt::Formatter<'_>, prefix: &str) -> fmt::Result {
         for (i, child) in self.children.iter().enumerate() {
             let last = i + 1 == self.children.len();
@@ -69,5 +80,12 @@ mod tests {
         assert_eq!(tree.to_string(), "root\n├─ a\n│  ├─ a1\n│  └─ a2\n└─ b\n");
         assert_eq!(tree.find("a2").unwrap().label, "a2");
         assert_eq!(hex_preview(&[1, 0xab]), "01ab");
+        assert_eq!(
+            tree.to_json(),
+            serde_json::json!({ "label": "root", "children": [
+                { "label": "a", "children": [{ "label": "a1" }, { "label": "a2" }] },
+                { "label": "b" },
+            ]})
+        );
     }
 }

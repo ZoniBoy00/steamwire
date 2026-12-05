@@ -8,14 +8,21 @@ mod login;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use steamwire_tools::nethook::{Analyzer, Dump};
+use steamwire_tools::nethook::{job_ids, Analyzer, Dump, RedactOptions};
 use steamwire_tools::protodump;
 
 const USAGE: &str = "\
 usage:
-  steamwire-tools nethook <dump dir> [--tree] [--seq N] [--emsg NAME]
+  steamwire-tools nethook <dump dir> [--tree] [--json] [--seq N] [--emsg NAME] [--job ID]
       Lists the messages of a NetHook dump; --tree decodes each one,
-      --seq / --emsg pick messages (and imply --tree).
+      --seq / --emsg / --job (a source or target job ID) pick messages and
+      imply --tree; --json prints JSON.
+  steamwire-tools nethook-redact <dump dir> <out dir> [--steam-ids] [--keep-unknown]
+      Copies a dump without IP addresses, tokens, tickets, passwords, codes,
+      keys, the machine ID and name, the account name and email (and with
+      --steam-ids, Steam, account and session IDs). Messages that can't be
+      checked are left out unless --keep-unknown. Look the copy over before
+      sharing it: game coordinator payloads are kept as they are.
   steamwire-tools dump-protos <binary>... [-o <out dir>]
       Finds protobuf descriptors in binaries (like steamclient64.dll) and
       writes them as .proto files, by default to a directory named after
@@ -34,6 +41,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("nethook") => nethook(&args[1..]),
+        Some("nethook-redact") => nethook_redact(&args[1..]),
         Some("dump-protos") => dump_protos(&args[1..]),
         Some("depot") => depot::run(&args[1..]),
         Some("cs2") => block_on(cs2::run(&args[1..])),
@@ -49,13 +57,15 @@ fn main() -> ExitCode {
 }
 
 fn nethook(args: &[String]) -> Result<(), String> {
-    let (mut dir, mut tree, mut seq, mut emsg) = (None, false, None, None);
+    let (mut dir, mut tree, mut json, mut seq, mut emsg, mut job) = (None, false, false, None, None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--tree" => tree = true,
+            "--json" => json = true,
             "--seq" => seq = Some(it.next().and_then(|s| s.parse::<u32>().ok()).ok_or("--seq needs a number")?),
             "--emsg" => emsg = Some(it.next().ok_or("--emsg needs a name")?.to_ascii_lowercase()),
+            "--job" => job = Some(it.next().and_then(|s| s.parse::<u64>().ok()).ok_or("--job needs a number")?),
             _ if dir.is_none() => dir = Some(PathBuf::from(arg)),
             _ => return Err(USAGE.to_owned()),
         }
@@ -66,7 +76,8 @@ fn nethook(args: &[String]) -> Result<(), String> {
         return Err(format!("no NetHook messages in {}", dir.display()));
     }
     let analyzer = Analyzer::new();
-    let tree = tree || seq.is_some() || emsg.is_some();
+    let tree = tree || seq.is_some() || emsg.is_some() || job.is_some();
+    let mut out = Vec::new();
     for item in &dump.items {
         if seq.is_some_and(|s| s != item.sequence) {
             continue;
@@ -74,15 +85,75 @@ fn nethook(args: &[String]) -> Result<(), String> {
         if emsg.as_ref().is_some_and(|e| !item.emsg.to_string().to_ascii_lowercase().contains(e)) {
             continue;
         }
-        let dir = item.direction.as_str();
-        if !tree {
-            println!("{:>4} {dir:<3} {} ({})", item.sequence, item.emsg, item.emsg.0);
+        let data =
+            if tree || json { Some(item.read().map_err(|e| format!("{}: {e}", item.path.display()))?) } else { None };
+        let jobs = data.as_deref().map(job_ids).unwrap_or_default();
+        if job.is_some_and(|j| !jobs.contains(&j)) {
             continue;
         }
-        let data = item.read().map_err(|e| format!("{}: {e}", item.path.display()))?;
-        print!("#{} {dir} ", item.sequence);
-        println!("{}", analyzer.message(&data));
+        let dir = item.direction.as_str();
+        if json {
+            let mut entry = serde_json::json!({
+                "sequence": item.sequence,
+                "direction": dir,
+                "emsg": item.emsg.to_string(),
+                "emsg_id": item.emsg.0,
+                "jobs": jobs.iter().map(u64::to_string).collect::<Vec<_>>(),
+            });
+            if tree {
+                entry["tree"] = analyzer.message(data.as_deref().unwrap_or_default()).to_json();
+            }
+            out.push(entry);
+        } else if tree {
+            print!("#{} {dir} ", item.sequence);
+            println!("{}", analyzer.message(data.as_deref().unwrap_or_default()));
+        } else {
+            println!("{:>4} {dir:<3} {} ({})", item.sequence, item.emsg, item.emsg.0);
+        }
     }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out).expect("JSON"));
+    }
+    Ok(())
+}
+
+fn nethook_redact(args: &[String]) -> Result<(), String> {
+    let (mut dirs, mut options, mut keep_unknown) = (Vec::new(), RedactOptions::default(), false);
+    for arg in args {
+        match arg.as_str() {
+            "--steam-ids" => options.steam_ids = true,
+            "--keep-unknown" => keep_unknown = true,
+            _ => dirs.push(PathBuf::from(arg)),
+        }
+    }
+    let [from, to] = &dirs[..] else { return Err(USAGE.to_owned()) };
+    let dump = Dump::load(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    if dump.items.is_empty() {
+        return Err(format!("no NetHook messages in {}", from.display()));
+    }
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let analyzer = Analyzer::new();
+    let (mut written, mut skipped) = (0, 0);
+    for item in &dump.items {
+        let data = item.read().map_err(|e| format!("{}: {e}", item.path.display()))?;
+        let name = item.path.file_name().expect("a file");
+        let redacted = match analyzer.redact(&data, options) {
+            Ok(redacted) => redacted,
+            Err(e) if keep_unknown => {
+                eprintln!("kept unchecked: #{} {}: {e}", item.sequence, item.emsg);
+                data
+            }
+            Err(e) => {
+                eprintln!("left out: #{} {}: {e}", item.sequence, item.emsg);
+                skipped += 1;
+                continue;
+            }
+        };
+        let path = to.join(name);
+        std::fs::write(&path, redacted).map_err(|e| format!("{}: {e}", path.display()))?;
+        written += 1;
+    }
+    eprintln!("{written} messages written to {}, {skipped} left out", to.display());
     Ok(())
 }
 

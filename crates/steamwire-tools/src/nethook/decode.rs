@@ -35,7 +35,7 @@ const BODY_OVERRIDES: &[(EMsg, &str)] = &[
 
 /// Decodes messages into trees.
 pub struct Analyzer {
-    steam: DescriptorPool,
+    pub(super) steam: DescriptorPool,
     gc: DescriptorPool,
 }
 
