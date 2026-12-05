@@ -311,9 +311,10 @@ after a lost session, and keeps the account's items from the shared object
 cache (`items()`, with item events from `next_event`). Dota 2 and Deadlock
 have `profile_card`, Deadlock `match_history`; `request` sends any other
 message and waits for its answer, and what nothing waits for comes as
-`Event::Message`. Tested offline against a fake game coordinator; not yet
-run against Steam (`games_checks` does, read-only, playing each game on the
-account while it runs).
+`Event::Message`. Tested offline against a fake game coordinator, and live
+with `games_checks` (read-only; plays each game on the account while it
+runs): TF2 and Dota 2 pass, Deadlock is still to be run with an account
+that has it.
 
 ## Features
 

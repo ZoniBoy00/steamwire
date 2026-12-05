@@ -109,7 +109,11 @@ nothing waited for. `request(packet, answer_type, is_answer)` sends any
 message and waits for its answer; Dota 2 and Deadlock have `profile_card`,
 Deadlock `match_history`.
 
-Run against Steam: nothing yet; tested against a fake game coordinator.
+Run against Steam (`games_checks`, 2026-12-05): TF2 and Dota 2 are
+welcomed and send the items, and Dota 2's profile card comes. Deadlock's
+game coordinator didn't answer an account that, by all signs, doesn't have
+the game; not yet run with one that does. If a game coordinator never
+welcomes the account, `Error::NotWelcomed` lists what it sent meanwhile.
 
 ## Steam Cloud backup
 

@@ -99,9 +99,14 @@ pub enum Error {
     /// The client disconnected: the session is over.
     #[error("the client disconnected")]
     Closed,
-    /// The game coordinator didn't welcome the account in time.
-    #[error("the game coordinator didn't welcome the account in time")]
-    NotWelcomed,
+    /// The game coordinator didn't welcome the account in time: the types of
+    /// the messages it sent meanwhile, if any (none at all usually means
+    /// Steam didn't pass the hello on, as for an account without the game).
+    #[error("the game coordinator didn't welcome the account in time (it sent {})", describe_types(.received))]
+    NotWelcomed {
+        /// The message types received while greeting, in order.
+        received: Vec<u32>,
+    },
     /// The game coordinator didn't answer in time: the message type waited
     /// for.
     #[error("the game coordinator didn't answer (message {0}) in time")]
@@ -190,6 +195,8 @@ pub struct GameCoordinator<G: Game> {
     items: Option<BTreeMap<u64, G::Item>>,
     events: VecDeque<Event<G::Item>>,
     dropped: u64,
+    /// What came while there was no session, for [`Error::NotWelcomed`].
+    received_unwelcomed: Vec<u32>,
     game: PhantomData<G>,
 }
 
@@ -234,6 +241,7 @@ impl<G: Game> GameCoordinator<G> {
             items: None,
             events: VecDeque::new(),
             dropped: 0,
+            received_unwelcomed: Vec::new(),
             game: PhantomData,
         }
     }
@@ -342,9 +350,10 @@ impl<G: Game> GameCoordinator<G> {
     /// Greets the game coordinator until it welcomes the account.
     async fn greet(&mut self) -> Result<()> {
         let deadline = Instant::now() + GREET_TIMEOUT;
+        self.received_unwelcomed.clear();
         while !self.have_session {
             if Instant::now() >= deadline {
-                return Err(Error::NotWelcomed);
+                return Err(Error::NotWelcomed { received: std::mem::take(&mut self.received_unwelcomed) });
             }
             self.step(Some(deadline)).await?;
         }
@@ -413,6 +422,9 @@ impl<G: Game> GameCoordinator<G> {
 
     fn handle(&mut self, message: GcMessage) -> Result<()> {
         let owner = self.account;
+        if !self.have_session && self.received_unwelcomed.len() < 64 {
+            self.received_unwelcomed.push(message.msg_type());
+        }
         match message.msg_type() {
             CLIENT_WELCOME => {
                 // TF2's welcome has a string where the Source 2 games' have caches: read what can be
@@ -529,5 +541,14 @@ impl<G: Game> GameCoordinator<G> {
             },
         };
         self.push(event);
+    }
+}
+
+/// `[4009, 4007]`, or `nothing`.
+fn describe_types(types: &[u32]) -> String {
+    if types.is_empty() {
+        "nothing".into()
+    } else {
+        format!("messages {types:?}")
     }
 }

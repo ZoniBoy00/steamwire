@@ -182,7 +182,13 @@ mod tf2 {
     #[tokio::test(start_paused = true)]
     async fn gives_up_without_a_welcome() {
         let mut fake = Fake::<Tf2Game>::new(None);
-        assert!(matches!(fake.session.greet().await, Err(Error::NotWelcomed)));
+        match fake.session.greet().await {
+            Err(e @ Error::NotWelcomed { .. }) => {
+                assert!(matches!(&e, Error::NotWelcomed { received } if received.is_empty()));
+                assert!(e.to_string().ends_with("(it sent nothing)"));
+            }
+            other => panic!("{other:?}"),
+        }
         // a hello about every 5 s for a minute
         assert!((11..=13).contains(&fake.sent_types().len()));
         drop(fake.gc);

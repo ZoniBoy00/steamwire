@@ -12,11 +12,16 @@ and redaction, and clients for TF2, Dota 2 and Deadlock. Left:
 
 - **Live runs** (they need the account, and the game ones play the game on
   it while they run, so each one needs a decision for that run):
-  `games_checks`, the `steamwire-tools cs2` commands, `cloud_backup`.
+  the `steamwire-tools cs2` commands, `cloud_backup`. `games_checks` ran
+  on 2026-12-05: TF2 (welcome, items) and Dota 2 (welcome, items, profile
+  card) pass; Deadlock's game coordinator sent nothing at all in a minute,
+  twice, which points to the account not having Deadlock rather than to the
+  hello. Run it on an account that has Deadlock.
 - **CS2 storage units**: whether their contents can be asked for reliably
   (today the client shows what the game coordinator sent).
 - **Deadlock's hello**: whether the game coordinator wants a client version
-  in it; go-deadlock makes it optional, and `games_checks` will tell.
+  in it (go-deadlock makes it optional): open until a run with an account
+  that has Deadlock.
 - **Cloud files stored compressed**: that they are zip archives, told apart
   by `file_size` differing from `raw_file_size`.
 - **Long sessions**: memory use over a day-long `bot` run, with and without
