@@ -58,10 +58,38 @@ pub enum Error {
     /// why.
     #[error("purchase refused: {0}")]
     PurchaseRefused(String),
-    /// The purchase was sent, but how it ended could not be read. Check the
-    /// account's purchase history before trying again.
+    /// The purchase was sent, but how it ended could not be read.
+    /// [`Store::purchase_status`](super::Store::purchase_status) with the
+    /// quote's transaction ID, or the account's purchase history, tells
+    /// before trying again.
     #[error("the purchase was sent but its outcome is unknown: {0}")]
     PurchaseUnconfirmed(String),
+    /// A trade offer was sent or accepted, but no answer came back (the
+    /// connection dropped or timed out after sending, Steam answered with an
+    /// error page, or the answer couldn't be read), so it may have gone
+    /// through. Before trying again, look: a sent offer with
+    /// [`TradeOffers::find_sent`](super::TradeOffers::find_sent), an
+    /// accepted one with [`TradeOffers::get`](super::TradeOffers::get).
+    #[error("the trade offer was sent but its outcome is unknown: {0}")]
+    OfferUnconfirmed(String),
+    /// Steam is limiting the account's or the address's requests (HTTP 429
+    /// or `RateLimitExceeded`): wait before sending more, `retry_after` if
+    /// Steam said how long.
+    #[error("rate limited by Steam{}", retry_after.map(|d| format!(" (retry after {} s)", d.as_secs())).unwrap_or_default())]
+    RateLimited {
+        /// Steam's `Retry-After`, if it sent one.
+        retry_after: Option<std::time::Duration>,
+    },
+    /// The mobile confirmation that was waited for didn't show up: no
+    /// confirmation of the trade offer `offer_id` among the pending ones.
+    /// The offer may need none (an offer between friends, or one already
+    /// confirmed), or the authenticator's `identity_secret` belongs to
+    /// another account.
+    #[error("no mobile confirmation for trade offer {offer_id}")]
+    ConfirmationMissing {
+        /// The offer.
+        offer_id: u64,
+    },
     /// Reading or writing a file failed.
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -73,12 +101,22 @@ impl Error {
         match self {
             Self::Client(e) => e.result(),
             Self::Steam { result, .. } => Some(*result),
+            Self::RateLimited { .. } => Some(EResult::RateLimitExceeded),
             _ => None,
         }
     }
 
     pub(crate) fn steam(result: EResult) -> Self {
-        Self::Steam { result, message: None }
+        Self::steam_message(result, None)
+    }
+
+    /// A failure Steam reported; rate limiting becomes [`Self::RateLimited`].
+    pub(crate) fn steam_message(result: EResult, message: Option<String>) -> Self {
+        if result == EResult::RateLimitExceeded {
+            Self::RateLimited { retry_after: None }
+        } else {
+            Self::Steam { result, message }
+        }
     }
 
     pub(crate) fn invalid(what: impl std::fmt::Display) -> Self {

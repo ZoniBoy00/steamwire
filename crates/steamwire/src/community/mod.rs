@@ -12,6 +12,13 @@
 //!   mobile authenticator, with Steam Desktop Authenticator's `.maFile`.
 //! - [`Store`]: the cart and buying it with the Steam Wallet.
 //!
+//! Errors say what to do next: [`Error::SessionExpired`] (make a new
+//! session), [`Error::RateLimited`] (wait), [`Error::ConfirmationMissing`],
+//! and for what may have happened without an answer,
+//! [`Error::OfferUnconfirmed`] and [`Error::PurchaseUnconfirmed`]: look with
+//! [`TradeOffers::find_sent`], [`TradeOffers::get`] or
+//! [`Store::purchase_status`] before trying again, never retry blindly.
+//!
 //! The web session, confirmations, trade offers and inventories are ported
 //! from SteamHelper-rs (MIT); see the README's References.
 //!

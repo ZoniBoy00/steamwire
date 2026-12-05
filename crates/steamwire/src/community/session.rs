@@ -358,6 +358,7 @@ impl WebSession {
             if status == reqwest::StatusCode::UNAUTHORIZED {
                 return Err(Error::SessionExpired);
             }
+            rate_limit(&response)?;
             if !status.is_redirection() {
                 return Ok(response);
             }
@@ -419,6 +420,7 @@ impl WebSession {
         all.extend(params.iter().cloned());
         let request = if post { self.0.http.post(url).form(&all) } else { self.0.http.get(url).query(&all) };
         let response = request.send().await?;
+        rate_limit(&response)?;
         check_eresult(&response)?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(Error::SessionExpired);
@@ -448,6 +450,7 @@ impl WebSession {
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(Error::SessionExpired);
         }
+        rate_limit(&response)?;
         check_eresult(&response)?;
         if !response.status().is_success() {
             return Err(Error::HttpStatus(response.status().as_u16()));
@@ -474,7 +477,22 @@ fn check_eresult(response: &Response) -> Result<()> {
     if result == EResult::OK {
         return Ok(());
     }
-    Err(Error::Steam { result, message: header("x-error_message").map(str::to_string) })
+    Err(Error::steam_message(result, header("x-error_message").map(str::to_string)))
+}
+
+/// Fails with [`Error::RateLimited`] on HTTP 429, with its `Retry-After` in
+/// seconds if there is one.
+fn rate_limit(response: &Response) -> Result<()> {
+    if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Ok(());
+    }
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok())
+        .map(Duration::from_secs);
+    Err(Error::RateLimited { retry_after })
 }
 
 /// Parses a JSON answer. An error status becomes the `strError` Steam sent
@@ -504,7 +522,7 @@ pub(crate) fn steam_error(body: &str) -> Option<Error> {
         .and_then(|(_, n)| n.strip_suffix(')'))
         .and_then(|n| n.trim().parse().ok())
         .map_or(EResult::Fail, EResult);
-    Some(Error::Steam { result, message: Some(message) })
+    Some(Error::steam_message(result, Some(message)))
 }
 
 pub(crate) fn truncate(text: &str, max: usize) -> &str {

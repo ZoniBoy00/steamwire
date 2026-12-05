@@ -445,6 +445,17 @@ impl Store {
         }
         Err(Error::PurchaseUnconfirmed("Steam was still processing it".into()))
     }
+
+    /// How the purchase `transaction_id` (a [`Quote`]'s) stands
+    /// (`checkout/transactionstatus`): `None` while Steam is still
+    /// processing it. After [`Error::PurchaseUnconfirmed`], tells whether
+    /// it went through.
+    pub async fn purchase_status(&self, transaction_id: u64) -> Result<Option<PurchaseOutcome>> {
+        let url = format!("{}/checkout/transactionstatus/", self.session.urls().checkout);
+        let query = [("count", "1".to_string()), ("transid", transaction_id.to_string())];
+        let status: StatusResponse = json(self.session.get(&url, &query).await?).await?;
+        outcome(&status).transpose()
+    }
 }
 
 /// The `inittransaction` form of a wallet purchase of the account cart, with

@@ -207,14 +207,18 @@ pub struct OfferFilter {
     pub sent: bool,
     /// Offers this account received.
     pub received: bool,
-    /// Only offers still active (and those that changed recently).
+    /// Only offers still active, and with [`updated_since`](Self::updated_since)
+    /// those that changed since then.
     pub active_only: bool,
+    /// With `active_only`, also the offers no longer active that changed
+    /// at or after this Unix time (`time_historical_cutoff`).
+    pub updated_since: Option<u64>,
 }
 
 impl Default for OfferFilter {
     /// Active offers, both ways.
     fn default() -> Self {
-        Self { sent: true, received: true, active_only: true }
+        Self { sent: true, received: true, active_only: true, updated_since: None }
     }
 }
 
@@ -303,6 +307,21 @@ impl NewOffer {
     pub fn message(mut self, message: impl Into<String>) -> Self {
         self.message = message.into();
         self
+    }
+
+    /// Whether `offer` is this one: the same partner and items both ways.
+    pub(crate) fn matches(&self, offer: &TradeOffer) -> bool {
+        fn same(assets: &[Asset], items: &[OfferItem]) -> bool {
+            let key = |a: Asset| (a.appid, a.contextid, a.assetid, a.amount);
+            let mut wanted: Vec<_> = assets.iter().copied().map(key).collect();
+            let mut found: Vec<_> = items.iter().map(|i| key(i.asset())).collect();
+            wanted.sort_unstable();
+            found.sort_unstable();
+            wanted == found
+        }
+        offer.partner.account_id() == self.to.partner.account_id()
+            && same(&self.give, &offer.items_to_give)
+            && same(&self.take, &offer.items_to_receive)
     }
 
     pub(crate) fn form(&self, session_id: &str) -> Vec<(&'static str, String)> {
@@ -399,7 +418,7 @@ impl TradeOffers {
                 ("get_received_offers", u8::from(filter.received).to_string()),
                 ("get_descriptions", "0".into()),
                 ("active_only", u8::from(filter.active_only).to_string()),
-                ("time_historical_cutoff", u32::MAX.to_string()),
+                ("time_historical_cutoff", filter.updated_since.unwrap_or(u32::MAX.into()).to_string()),
             ];
             if let Some(cursor) = cursor {
                 params.push(("cursor", u32::to_string(&cursor)));
@@ -438,20 +457,40 @@ impl TradeOffers {
 
     /// Sends `offer` (`POST https://steamcommunity.com/tradeoffer/new/send`).
     /// It usually needs a mobile confirmation next.
+    ///
+    /// Never retried. [`Error::OfferUnconfirmed`] means it may have been
+    /// made anyway: [`find_sent`](Self::find_sent) tells, with a time from
+    /// before this call.
     pub async fn send(&self, offer: &NewOffer) -> Result<OfferOutcome> {
         let community = &self.session.urls().community;
         let url = format!("{community}/tradeoffer/new/send");
         let referer = format!("{community}/tradeoffer/new");
         let form = offer.form(self.session.session_id());
-        let outcome: OfferOutcome = json(self.session.post(&url, &form, Some(&referer)).await?).await?;
+        let response = self.session.post(&url, &form, Some(&referer)).await.map_err(unconfirmed)?;
+        let outcome: OfferOutcome = json(response).await.map_err(unconfirmed)?;
         if outcome.offer_id.is_none() {
-            return Err(Error::invalid("Steam sent no trade offer ID"));
+            return Err(Error::OfferUnconfirmed("Steam sent no trade offer ID".into()));
         }
         Ok(outcome)
     }
 
+    /// The offer this account sent to `offer`'s partner, with the same items
+    /// both ways, made at or after `since` (Unix time), if there is one: the
+    /// newest if several. After [`Error::OfferUnconfirmed`] from
+    /// [`send`](Self::send), tells whether Steam made the offer.
+    ///
+    /// The message isn't compared: Steam may change it (escaping, trimming).
+    pub async fn find_sent(&self, offer: &NewOffer, since: u64) -> Result<Option<TradeOffer>> {
+        let filter = OfferFilter { sent: true, received: false, active_only: true, updated_since: Some(since) };
+        let sent = self.list(filter).await?.sent;
+        Ok(sent.into_iter().filter(|o| o.time_created >= since && offer.matches(o)).max_by_key(|o| o.time_created))
+    }
+
     /// Accepts `offer`, one made to this account
     /// (`POST https://steamcommunity.com/tradeoffer/{id}/accept`).
+    ///
+    /// Never retried. [`Error::OfferUnconfirmed`] means it may have been
+    /// accepted anyway: [`get`](Self::get) tells by the offer's state.
     pub async fn accept(&self, offer: &TradeOffer) -> Result<OfferOutcome> {
         let community = &self.session.urls().community;
         let url = format!("{community}/tradeoffer/{}/accept", offer.id);
@@ -463,7 +502,8 @@ impl TradeOffers {
             ("captcha", String::new()),
             ("tradeofferid", offer.id.to_string()),
         ];
-        json(self.session.post(&url, &form, Some(&referer)).await?).await
+        let response = self.session.post(&url, &form, Some(&referer)).await.map_err(unconfirmed)?;
+        json(response).await.map_err(unconfirmed)
     }
 
     /// Declines `offer_id`, an offer made to this account.
@@ -525,6 +565,26 @@ impl TradeOffers {
         } else {
             Err(Error::HttpStatus(response.status().as_u16()))
         }
+    }
+}
+
+/// An error of a request that changes a trade offer, as
+/// [`Error::OfferUnconfirmed`] when the request may have reached Steam and
+/// worked: the connection failed after connecting, Steam answered with a
+/// server error without saying what failed, or with something unreadable.
+/// What surely did nothing (no connection, an expired session, rate limiting,
+/// Steam's own error message, a client error status) stays as it is.
+fn unconfirmed(error: Error) -> Error {
+    let unknown = match &error {
+        Error::Http(e) => !e.is_connect() && !e.is_builder() && !e.is_redirect(),
+        Error::HttpStatus(status) => *status >= 500,
+        Error::InvalidResponse(_) => true,
+        _ => false,
+    };
+    if unknown {
+        Error::OfferUnconfirmed(error.to_string())
+    } else {
+        error
     }
 }
 

@@ -162,7 +162,7 @@ impl Confirmations {
             if response.needauth {
                 return Err(Error::SessionExpired);
             }
-            return Err(Error::Steam { result: crate::EResult::Fail, message: response.message });
+            return Err(Error::steam_message(crate::EResult::Fail, response.message));
         }
         response.conf.into_iter().map(Confirmation::try_from).collect()
     }
@@ -194,7 +194,7 @@ impl Confirmations {
         if response.success {
             Ok(())
         } else {
-            Err(Error::Steam { result: crate::EResult::Fail, message: response.message })
+            Err(Error::steam_message(crate::EResult::Fail, response.message))
         }
     }
 
@@ -207,5 +207,16 @@ impl Confirmations {
         }
         self.accept(&found).await?;
         Ok(true)
+    }
+
+    /// Accepts the confirmation of the trade offer `offer_id`; fails with
+    /// [`Error::ConfirmationMissing`] if there is none. It can take Steam a
+    /// few seconds after sending an offer to list its confirmation.
+    pub async fn confirm_trade_offer(&self, offer_id: u64) -> Result<()> {
+        if self.accept_trade_offer(offer_id).await? {
+            Ok(())
+        } else {
+            Err(Error::ConfirmationMissing { offer_id })
+        }
     }
 }

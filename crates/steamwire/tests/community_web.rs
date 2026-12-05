@@ -414,3 +414,106 @@ async fn the_cart() {
     let error = store.cart().await.unwrap_err();
     assert_eq!(error.result(), Some(EResult::Fail));
 }
+
+#[tokio::test]
+async fn rate_limiting_is_its_own_error() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/IEconService/GetTradeOffer/v1/" => Answer::status(200, "{}").header("x-eresult", "84"),
+        "/tradeoffer/1/decline" => Answer::status(500, r#"{"strError":"Too many requests. (84)"}"#),
+        _ => Answer::status(429, "").header("Retry-After", "30"),
+    })
+    .await;
+    let error = Inventories::new(server.session()).own(730, 2).await.unwrap_err();
+    assert!(matches!(error, Error::RateLimited { retry_after: Some(d) } if d.as_secs() == 30), "{error}");
+    assert_eq!(error.result(), Some(EResult::RateLimitExceeded));
+
+    let offers = TradeOffers::new(server.session());
+    assert!(matches!(offers.get(1).await, Err(Error::RateLimited { retry_after: None })));
+    assert!(matches!(offers.decline(1).await, Err(Error::RateLimited { .. })));
+    // a send that was refused for it surely did nothing
+    let link = TradeLink::new(SteamId::from_account_id(79925588), None);
+    assert!(matches!(offers.send(&NewOffer::to(link)).await, Err(Error::RateLimited { .. })));
+}
+
+const SENT: &str = r#"{"tradeofferid":"9438483375","accountid_other":79925588,"trade_offer_state":9,"message":"hi",
+    "items_to_give":[{"appid":730,"contextid":"2","assetid":"1","classid":"1","instanceid":"0","amount":"1"}],
+    "is_our_offer":true,"time_created":1700000100,"time_updated":1700000100,"expiration_time":2,"confirmation_method":2}"#;
+
+#[tokio::test]
+async fn an_offer_whose_outcome_is_unknown_can_be_found() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/tradeoffer/new/send" if request.field("tradeoffermessage") == Some("gateway") => {
+            Answer::status(502, "<html>Bad Gateway</html>")
+        }
+        "/tradeoffer/new/send" if request.field("tradeoffermessage") == Some("refused") => {
+            Answer::status(500, r#"{"strError":"You cannot trade with this user. (15)"}"#)
+        }
+        "/tradeoffer/new/send" => Answer::json(r#"{"needs_mobile_confirmation":false}"#),
+        "/tradeoffer/4127395150/accept" => Answer::status(200, "<html>a page</html>"),
+        "/IEconService/GetTradeOffer/v1/" => Answer::json(&format!(r#"{{"response":{{"offer":{OFFER}}}}}"#)),
+        // an older offer with the same items, a newer one with others, and the one sent
+        "/IEconService/GetTradeOffers/v1/" => Answer::json(&format!(
+            r#"{{"response":{{"trade_offers_sent":[{},{},{SENT}]}}}}"#,
+            SENT.replace("9438483375", "1").replace("1700000100", "1600000000"),
+            SENT.replace("9438483375", "2").replace(r#""assetid":"1""#, r#""assetid":"3""#),
+        )),
+        _ => Answer::status(404, ""),
+    })
+    .await;
+    let offers = TradeOffers::new(server.session());
+    let link = TradeLink::new(SteamId::from_account_id(79925588), None);
+    let offer = NewOffer::to(link).give(Asset::new(730, 2, 1));
+
+    let error = offers.send(&offer.clone().message("gateway")).await.unwrap_err();
+    assert!(matches!(error, Error::OfferUnconfirmed(_)), "{error}");
+    let error = offers.send(&offer.clone().message("no id")).await.unwrap_err();
+    assert!(matches!(error, Error::OfferUnconfirmed(_)), "{error}");
+    // Steam saying why it refused is a refusal, not an unknown outcome
+    let error = offers.send(&offer.clone().message("refused")).await.unwrap_err();
+    assert_eq!(error.result(), Some(EResult::AccessDenied));
+
+    let found = offers.find_sent(&offer, 1700000000).await.unwrap().unwrap();
+    assert_eq!(found.id, 9438483375);
+    let request = server.last();
+    assert_eq!(request.query("get_sent_offers"), Some("1"));
+    assert_eq!(request.query("get_received_offers"), Some("0"));
+    assert_eq!(request.query("time_historical_cutoff"), Some("1700000000"));
+    let other = NewOffer::to(TradeLink::new(SteamId::from_account_id(5), None)).give(Asset::new(730, 2, 1));
+    assert!(offers.find_sent(&other, 1700000000).await.unwrap().is_none());
+    assert!(offers.find_sent(&offer.clone().take(Asset::new(730, 2, 9)), 0).await.unwrap().is_none());
+
+    let received = offers.get(4127395150).await.unwrap();
+    let error = offers.accept(&received).await.unwrap_err();
+    assert!(matches!(error, Error::OfferUnconfirmed(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_missing_confirmation_is_its_own_error() {
+    let server = Server::start(|_| Answer::json(r#"{"success":true,"conf":[]}"#)).await;
+    let confirmations = Confirmations::new(server.session(), Secret::new(vec![1]));
+    let error = confirmations.confirm_trade_offer(4127395150).await.unwrap_err();
+    assert!(matches!(error, Error::ConfirmationMissing { offer_id: 4127395150 }), "{error}");
+}
+
+#[tokio::test]
+async fn the_status_of_a_purchase() {
+    for (status, expected) in [
+        (r#"{"success":22,"purchaseresultdetail":0}"#, None),
+        (r#"{"success":1,"purchasereceipt":{"transactionid":"5555"}}"#, Some(true)),
+        (r#"{"success":22,"purchaseresultdetail":66}"#, Some(false)),
+    ] {
+        let server = Server::start(move |request| match request.path.as_str() {
+            "/checkout/transactionstatus/" => Answer::json(status),
+            _ => Answer::status(404, ""),
+        })
+        .await;
+        let outcome = Store::new(server.session()).purchase_status(5555).await.unwrap();
+        assert_eq!(server.last().query("transid"), Some("5555"));
+        match (outcome, expected) {
+            (None, None)
+            | (Some(PurchaseOutcome::Completed(_)), Some(true))
+            | (Some(PurchaseOutcome::Pending), Some(false)) => {}
+            (outcome, _) => panic!("{status}: {outcome:?}"),
+        }
+    }
+}

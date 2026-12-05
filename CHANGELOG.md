@@ -7,6 +7,30 @@ All notable changes to the steamwire crates. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `community`: errors that tell what to do next.
+  - `Error::RateLimited { retry_after }` (HTTP 429, or `RateLimitExceeded`
+    from Steam; `result()` still gives `RateLimitExceeded`).
+  - `Error::OfferUnconfirmed` when a sent or accepted offer may have gone
+    through without an answer; `TradeOffers::find_sent` finds the offer a
+    send made (same partner and items, made since a time), and
+    `OfferFilter::updated_since` lists offers that changed since then.
+  - `Error::ConfirmationMissing` from the new
+    `Confirmations::confirm_trade_offer`.
+  - `Store::purchase_status` tells how a purchase stands after
+    `Error::PurchaseUnconfirmed`.
+- Robustness tests and a cargo-fuzz target (`fuzz/fuzz_targets/cs2.rs`) for
+  inspect links, item details, inventory items and share codes.
+
+### Changed
+
+- `community`: HTTP 429 and `RateLimitExceeded` are `Error::RateLimited`
+  (were `HttpStatus(429)` and `Steam { result: RateLimitExceeded, .. }`).
+  `TradeOffers::send` and `accept` return `Error::OfferUnconfirmed`
+  instead of `Http`, `HttpStatus(5xx)` or `InvalidResponse` errors that
+  came after the request may have reached Steam.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added
