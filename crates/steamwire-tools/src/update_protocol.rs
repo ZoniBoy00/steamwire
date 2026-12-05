@@ -44,7 +44,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let update = protocol::compare(&protocol::sources(&steamkit, &crate_dir))?;
     for changed in &update.changed {
-        println!("\n{}:", changed.local.display());
+        println!("\n{}:", changed.local.strip_prefix(&crate_dir).unwrap_or(&changed.local).display());
         if changed.changes.is_empty() {
             println!("  (comments or formatting only)");
         }
