@@ -4,6 +4,7 @@
 mod cs2;
 mod depot;
 mod login;
+mod update_protocol;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -29,7 +30,7 @@ usage:
       the first binary.";
 
 fn usage() -> String {
-    format!("{USAGE}\n{}\n{}\n{}", depot::USAGE, cs2::USAGE, login::USAGE)
+    format!("{USAGE}\n{}\n{}\n{}\n{}", depot::USAGE, update_protocol::USAGE, cs2::USAGE, login::USAGE)
 }
 
 /// Runs an async command on a new runtime.
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
         Some("dump-protos") => dump_protos(&args[1..]),
         Some("depot") => depot::run(&args[1..]),
         Some("cs2") => block_on(cs2::run(&args[1..])),
+        Some("update-protocol") => update_protocol::run(&args[1..]),
         _ => Err(usage()),
     };
     match result {
