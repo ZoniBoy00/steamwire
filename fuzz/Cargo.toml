@@ -10,7 +10,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-steamwire = { path = "../crates/steamwire", default-features = false }
+steamwire = { path = "../crates/steamwire", default-features = false, features = ["cs2"] }
 
 [[bin]]
 name = "packet"
@@ -36,6 +36,13 @@ bench = false
 [[bin]]
 name = "compression"
 path = "fuzz_targets/compression.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cs2"
+path = "fuzz_targets/cs2.rs"
 test = false
 doc = false
 bench = false

@@ -255,3 +255,119 @@ fn steam_ids() {
         }
     });
 }
+
+#[test]
+fn share_codes() {
+    let samples =
+        ["CSGO-vGqmL-vb2x2-nTQtU-e9dco-qWHzN", "CSGO-aaaaa-aaaaa-aaaaa-aaaaa-aaaaa"].map(|s| s.as_bytes().to_vec());
+    check("share code", &samples, |data| {
+        if let Ok(text) = std::str::from_utf8(data) {
+            if let Ok(code) = text.parse::<steamwire::types::ShareCode>() {
+                let _ = code.to_string();
+            }
+        }
+    });
+}
+
+#[cfg(feature = "cs2")]
+mod cs2 {
+    use prost::Message;
+    use steamwire::cs2::{InspectLink, InventoryItem, ItemDetails};
+    use steamwire::protos::csgo::{c_econ_item_preview_data_block::Sticker, CEconItemPreviewDataBlock};
+    use steamwire::protos::csgo::{CsoEconItem, CsoEconItemAttribute};
+
+    use super::check;
+
+    const EMBEDDED: &str = "S76561199323320483A50075495125D1101C4C4FCD4AB10092D31B8143914211829A1FAE3FD125119591141117308191301EA550C1111912E3C111151D12C413E6BAC54D1D29BAD731E191501B92C2C9B6BF92F5411C25B2A731E191501B92C2CEA2B182E5411F7212A731E191501B92C2C4F89C12F549164592A799713611956F4339F";
+
+    #[test]
+    fn inspect_links() {
+        let samples = [
+            format!("steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20{EMBEDDED}"),
+            "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20S76561198084749846A698323590D7935523998312483177".into(),
+            "M625254122282020305A6760346663D30614827701953021".into(),
+            "+csgo_econ_action_preview 00183C20B803280538E9A3C5DD0340E102C246A0D1".into(),
+        ]
+        .map(String::into_bytes);
+        for sample in &samples {
+            assert!(std::str::from_utf8(sample).unwrap().parse::<InspectLink>().is_ok());
+        }
+        check("inspect link", &samples, |data| {
+            let Ok(text) = std::str::from_utf8(data) else { return };
+            if let Ok(link) = text.parse::<InspectLink>() {
+                let _ = link.to_string();
+                let _ = link.asset_id();
+                if let InspectLink::Embedded(item) = &link {
+                    if let Ok(details) = item.details() {
+                        touch_details(&details);
+                    }
+                }
+            }
+        });
+    }
+
+    fn touch_details(details: &ItemDetails) {
+        let _ = (details.item_id(), details.def_index(), details.paint_index(), details.pattern(), details.float());
+        let _ = (details.rarity(), details.quality(), details.origin(), details.stat_trak(), details.custom_name());
+        let _ = (details.stickers().count(), details.keychains().count(), details.owner());
+        let _ = format!("{details:?}");
+    }
+
+    #[test]
+    fn item_details() {
+        let block = CEconItemPreviewDataBlock {
+            itemid: Some(50075495125),
+            defindex: Some(7),
+            paintindex: Some(44),
+            paintseed: Some(661),
+            paintwear: Some(0.2048f32.to_bits()),
+            killeaterscoretype: Some(0),
+            killeatervalue: Some(12),
+            customnames: vec!["name".into()],
+            stickers: vec![Sticker { slot: Some(0), sticker_id: Some(5032), wear: Some(0.5), ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(ItemDetails::from_bytes(&block.encode_to_vec()).is_ok());
+        check("item details", &[block.encode_to_vec()], |data| {
+            if let Ok(details) = ItemDetails::from_bytes(data) {
+                touch_details(&details);
+            }
+        });
+    }
+
+    #[test]
+    fn inventory_items() {
+        let attribute = |def_index: u32, value: &[u8]| CsoEconItemAttribute {
+            def_index: Some(def_index),
+            value: None,
+            value_bytes: Some(value.to_vec()),
+        };
+        let item = CsoEconItem {
+            id: Some(1),
+            account_id: Some(124484118),
+            def_index: Some(7),
+            inventory: Some(3),
+            quality: Some(4),
+            rarity: Some(5),
+            custom_name: Some("name".into()),
+            attribute: vec![
+                attribute(6, &44f32.to_le_bytes()),
+                attribute(7, &661f32.to_le_bytes()),
+                attribute(8, &0.2f32.to_le_bytes()),
+                attribute(113, &5032u32.to_le_bytes()),
+                attribute(272, &[1, 0, 0, 0]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(InventoryItem::from_bytes(&item.encode_to_vec()).unwrap().paint_index(), Some(44));
+        check("inventory item", &[item.encode_to_vec()], |data| {
+            if let Ok(item) = InventoryItem::from_bytes(data) {
+                let _ = (item.id(), item.def_index(), item.paint_index(), item.pattern(), item.float());
+                let _ = (item.quality(), item.rarity(), item.origin(), item.quantity(), item.stat_trak());
+                let _ = (item.custom_name(), item.stickers().count(), item.tradable_after(), item.quest_id());
+                let _ = (item.storage_unit(), item.storage_unit_count(), item.position(), item.is_new(), item.owner());
+                let _ = item.attribute_bytes(6);
+            }
+        });
+    }
+}
