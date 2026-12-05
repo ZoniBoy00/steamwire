@@ -79,7 +79,9 @@ async fn inspect(links: &[String], token_file: Option<PathBuf>) -> Result<(), St
             Err(e) => serde_json::json!({ "link": link.to_string(), "error": e }),
         });
     }
-    session.map(Session::end);
+    if let Some(session) = session {
+        session.end();
+    }
     print(&Value::Array(out));
     Ok(())
 }
