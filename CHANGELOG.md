@@ -7,6 +7,8 @@ All notable changes to the steamwire crates. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
 ### Added
 
 - `community`: errors that tell what to do next.

@@ -174,7 +174,7 @@ on crates.io yet is published (with the `CARGO_REGISTRY_TOKEN` secret), then `vX
 with a GitHub release. So bumping the version and pushing to main releases: bump
 `[workspace.package] version` and steamwire-tools' `version = "..."` of steamwire together (the
 workflow fails otherwise), and only on the user's say-so, since publishing is permanent. Never
-handle the crates.io token. 0.2.0 was published on 2026-12-03; the Release workflow is enabled,
+handle the crates.io token. 0.3.0 was published on 2026-12-05; the Release workflow is enabled,
 so any version bump that reaches main is published.
 
 ## Recipes
