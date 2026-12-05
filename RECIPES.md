@@ -111,8 +111,8 @@ Deadlock `match_history`.
 
 Run against Steam (`games_checks`, 2026-12-05): TF2 and Dota 2 are
 welcomed and send the items, and Dota 2's profile card comes. Deadlock's
-game coordinator didn't answer an account that, by all signs, doesn't have
-the game; not yet run with one that does. If a game coordinator never
+game coordinator doesn't answer an account without the game (the one
+tried); not yet run with one that has it. If a game coordinator never
 welcomes the account, `Error::NotWelcomed` lists what it sent meanwhile.
 
 ## Steam Cloud backup

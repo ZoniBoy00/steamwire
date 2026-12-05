@@ -15,8 +15,8 @@ and redaction, and clients for TF2, Dota 2 and Deadlock. Left:
   the `steamwire-tools cs2` commands, `cloud_backup`. `games_checks` ran
   on 2026-12-05: TF2 (welcome, items) and Dota 2 (welcome, items, profile
   card) pass; Deadlock's game coordinator sent nothing at all in a minute,
-  twice, which points to the account not having Deadlock rather than to the
-  hello. Run it on an account that has Deadlock.
+  twice: the account doesn't have Deadlock (confirmed), so Steam doesn't
+  pass the hello on. Run it on an account that has Deadlock.
 - **CS2 storage units**: whether their contents can be asked for reliably
   (today the client shows what the game coordinator sent).
 - **Deadlock's hello**: whether the game coordinator wants a client version
