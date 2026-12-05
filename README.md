@@ -11,8 +11,9 @@ It covers what SteamKit2 does, but not as a line-by-line copy: it has an
 idiomatic tokio API, with one cloneable `SteamClient`, `async fn` requests
 that resolve to their responses, and an `Events` stream for everything else.
 Beyond SteamKit2, the same crate has Steam's web side (trading,
-confirmations, the mobile authenticator; feature `community`) and CS2's game
-coordinator (feature `cs2`):
+confirmations, the mobile authenticator; feature `community`), CS2's game
+coordinator (feature `cs2`) and those of TF2, Dota 2 and Deadlock (features
+`tf2`, `dota2`, `deadlock`):
 
 ```toml
 [dependencies]
@@ -95,14 +96,17 @@ crates/
                         confirmations, authenticator add/remove, wallet purchases
       cs2/              CS2's game coordinator (feature cs2): inspect links, item details,
                         profiles, matches, the CS2 inventory
+      games/            TF2, Dota 2 and Deadlock game coordinators (features tf2, dota2,
+                        deadlock; tf2.rs, dota2.rs, deadlock.rs): welcome, items, requests
     examples/           anonymous, bot, cdn_download, depot_download, handlers_tour, live_checks, account_checks,
                         account_changes, machine_info, qr_login, service_call, webapi,
-                        community_checks, cs2_checks
+                        community_checks, cs2_checks, games_checks, cloud_backup
     benches/            criterion benchmarks of the codecs
     tests/              CDN fixtures (tests/data/cdn), PICS captures (tests/data/pics),
                         SteamKit2 VZip output (tests/data/vzip), parser robustness tests,
                         the web side against a local server (community_*)
-  steamwire-tools/      NetHook analyzer, protobuf dumper (library + CLI), depot downloader CLI
+  steamwire-tools/      NetHook analyzer and redaction, protobuf dumper (library + CLI), depot
+                        downloader CLI, CS2 JSON commands, update-protocol
   steamwire-nethook/    NetHook2 DLL (Windows only)
 fuzz/                   cargo-fuzz targets (not in the workspace)
 ```

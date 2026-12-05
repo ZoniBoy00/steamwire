@@ -25,8 +25,7 @@ and redaction, and clients for TF2, Dota 2 and Deadlock. Left:
 Build time, measured on 2026-12-05 (Windows, 16 threads, debug, an empty
 target directory): `steamwire` with default features builds in 32 s; adding
 every feature (`csgo`, `dota2`, `tf2`, `deadlock`, `webui`, `community`,
-`cs2`) to that build takes another 73 s, mostly compiling the game proto
-sets. A long session's memory use hasn't been measured (above).
+`cs2`) to that build takes another 73 s. A long session's memory use hasn't been measured (above).
 
 ## Next: what to test
 
