@@ -36,8 +36,11 @@
 //!   wallet purchases.
 //! - `cs2`: Counter-Strike 2's game coordinator client (`steamwire::cs2`): inspect
 //!   links, profiles, matches, the CS2 inventory.
-//! - `csgo`, `dota2`, `tf2`, `deadlock`, `webui`: further proto sets
-//!   ([`protos`]).
+//! - `tf2`, `dota2`, `deadlock`: the game's proto set ([`protos`]) and a client
+//!   of its game coordinator (`steamwire::tf2`, `dota2`, `deadlock`, on
+//!   `steamwire::games`): the account's items, profile cards, Deadlock's
+//!   match history.
+//! - `csgo`, `webui`: further proto sets ([`protos`]).
 //!
 //! The [README](https://github.com/ZoniBoy00/steamwire#readme) has more
 //! examples and the differences from SteamKit2.
@@ -54,13 +57,21 @@ pub mod client;
 pub mod community;
 #[cfg(feature = "cs2")]
 pub mod cs2;
+#[cfg(feature = "deadlock")]
+pub mod deadlock;
 pub mod discovery;
+#[cfg(feature = "dota2")]
+pub mod dota2;
 pub mod enums;
 mod error;
+#[cfg(any(feature = "tf2", feature = "dota2", feature = "deadlock"))]
+pub mod games;
 pub mod handlers;
 pub mod messages;
 pub mod net;
 pub mod protos;
+#[cfg(feature = "tf2")]
+pub mod tf2;
 pub mod types;
 pub mod util;
 pub mod webapi;

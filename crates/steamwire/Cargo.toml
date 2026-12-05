@@ -101,6 +101,10 @@ required-features = ["community"]
 name = "cs2_checks"
 required-features = ["cs2"]
 
+[[example]]
+name = "games_checks"
+required-features = ["tf2", "dota2", "deadlock"]
+
 [[bench]]
 name = "codecs"
 harness = false

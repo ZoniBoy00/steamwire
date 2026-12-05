@@ -50,6 +50,21 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # The game coordinator clients, each game's proto set compiled: apart from
+  # the test job, whose build would grow by the Dota 2 and Deadlock sets.
+  games:
+    name: game coordinators (tf2, dota2, deadlock)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p steamwire --no-default-features --features tf2,dota2,deadlock --lib --tests --examples
+      - run: cargo test -p steamwire --no-default-features --features tf2,dota2,deadlock --lib games
+      - run: cargo test -p steamwire --no-default-features --features tf2,dota2,deadlock --doc
+
   # The docs as docs.rs builds them: nightly, every feature, `--cfg docsrs`.
   docs-rs:
     runs-on: ubuntu-latest

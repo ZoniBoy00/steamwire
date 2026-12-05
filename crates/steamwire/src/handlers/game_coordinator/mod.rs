@@ -150,14 +150,14 @@ impl GcSubscription {
     }
 
     /// The next message, or where messages were dropped; `None` as `recv`.
-    #[cfg_attr(not(feature = "cs2"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "cs2", feature = "tf2", feature = "dota2", feature = "deadlock")), allow(dead_code))]
     pub(crate) async fn recv_item(&mut self) -> Option<Item<GcMessage>> {
         self.rx.recv().await
     }
 
     /// As [`recv_item`](Self::recv_item) without waiting: `None` if nothing
     /// waits, `Some(None)` once it ended.
-    #[cfg_attr(not(feature = "cs2"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "cs2", feature = "tf2", feature = "dota2", feature = "deadlock")), allow(dead_code))]
     pub(crate) fn try_recv_item(&mut self) -> Option<Option<Item<GcMessage>>> {
         self.rx.try_recv()
     }
@@ -171,7 +171,7 @@ impl GcSubscription {
     }
 
     /// A subscription fed by the returned sender, for tests.
-    #[cfg(all(test, feature = "cs2"))]
+    #[cfg(all(test, any(feature = "cs2", feature = "tf2", feature = "dota2", feature = "deadlock")))]
     pub(crate) fn fake(app_id: u32, capacity: Option<usize>) -> (QueueSender<GcMessage>, Self) {
         let (tx, rx) = queue::queue(capacity);
         (tx, Self { app_id, rx, lagged: 0 })
