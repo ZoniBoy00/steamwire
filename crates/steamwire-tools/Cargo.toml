@@ -1,6 +1,6 @@
 [package]
 name = "steamwire-tools"
-description = "Tools built on steamwire: a NetHook dump analyzer, a protobuf descriptor dumper (SteamKit2's NetHookAnalyzer2 and ProtobufDumper) and a depot downloader."
+description = "Tools built on steamwire: a NetHook dump analyzer, a protobuf descriptor dumper (SteamKit2's NetHookAnalyzer2 and ProtobufDumper), a depot downloader, CS2 inspect, match and inventory tools, and a protocol updater."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,12 +13,14 @@ name = "steamwire-tools"
 path = "src/main.rs"
 
 [dependencies]
-steamwire = { path = "../steamwire", version = "0.2.0" }
+steamwire = { path = "../steamwire", version = "0.2.0", features = ["cs2"] }
 prost.workspace = true
 prost-reflect = { version = "0.16", features = ["text-format"] }
 prost-types = "0.14"
 bytes = "1"
 tokio.workspace = true
+serde_json = "1"
+qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 protoc-bin-vendored = "3"

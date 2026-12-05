@@ -1,7 +1,9 @@
-//! `steamwire-tools`: the NetHook analyzer, the protobuf dumper and the depot
-//! downloader.
+//! `steamwire-tools`: the NetHook analyzer, the protobuf dumper, the depot
+//! downloader, the CS2 tools and the protocol updater.
 
+mod cs2;
 mod depot;
+mod login;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -20,7 +22,12 @@ usage:
       the first binary.";
 
 fn usage() -> String {
-    format!("{USAGE}\n{}", depot::USAGE)
+    format!("{USAGE}\n{}\n{}\n{}", depot::USAGE, cs2::USAGE, login::USAGE)
+}
+
+/// Runs an async command on a new runtime.
+fn block_on(future: impl std::future::Future<Output = Result<(), String>>) -> Result<(), String> {
+    tokio::runtime::Runtime::new().map_err(|e| e.to_string())?.block_on(future)
 }
 
 fn main() -> ExitCode {
@@ -29,6 +36,7 @@ fn main() -> ExitCode {
         Some("nethook") => nethook(&args[1..]),
         Some("dump-protos") => dump_protos(&args[1..]),
         Some("depot") => depot::run(&args[1..]),
+        Some("cs2") => block_on(cs2::run(&args[1..])),
         _ => Err(usage()),
     };
     match result {

@@ -4,9 +4,12 @@
 //!   tree (NetHookAnalyzer2, as a library and CLI rather than a GUI).
 //! - [`protodump`]: finds serialized protobuf descriptors in binaries and
 //!   writes them back as `.proto` files (ProtobufDumper).
+//! - [`cs2json`]: CS2 items, inventories and matches as JSON, and the
+//!   difference between two inventory snapshots.
 //! - [`glob`]: the file name patterns of the depot downloader's CLI, which
 //!   is built on `steamwire::cdn::depot`.
 
+pub mod cs2json;
 pub mod glob;
 pub mod nethook;
 pub mod protodump;

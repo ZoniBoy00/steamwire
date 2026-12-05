@@ -2162,6 +2162,8 @@ dependencies = [
  "prost-reflect",
  "prost-types",
  "protoc-bin-vendored",
+ "qrcode",
+ "serde_json",
  "steamwire",
  "tokio",
 ]
