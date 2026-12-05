@@ -59,8 +59,8 @@ contain the user's public IP: never commit them or use them as fixtures.
 - `cs2` (feature `cs2`, which turns on `csgo`): CS2's game coordinator client, not in SteamKit2,
   ported from SteamHelper-rs `steam-client` `gc/cs2` (MIT): inspect links
   and item details, profiles, matches, the CS2 inventory. Built on
-  `SteamClient::subscribe_gc`; no reconnecting (a disconnect is
-  `Error::Closed`). Tested offline against a fake GC (`Link::Fake` in
+  `SteamClient::subscribe_gc`; a disconnect is `Error::Closed` until
+  `Cs2::reconnect` moves the session to a new client. Tested offline against a fake GC (`Link::Fake` in
   `cs2/client.rs`), and `Cs2::connect` on the loopback client
   (`client::testing::Loopback`). Connecting plays CS2 on the account: never run it live on
   the user's account without their OK for that run.
@@ -156,7 +156,7 @@ on crates.io yet is published (with the `CARGO_REGISTRY_TOKEN` secret), then `vX
 with a GitHub release. So bumping the version and pushing to main releases: bump
 `[workspace.package] version` and steamwire-tools' `version = "..."` of steamwire together (the
 workflow fails otherwise), and only on the user's say-so, since publishing is permanent. Never
-handle the crates.io token. 0.1.0 was published on 2026-11-20; the Release workflow is enabled,
+handle the crates.io token. 0.2.0 was published on 2026-12-03; the Release workflow is enabled,
 so any version bump that reaches main is published.
 
 ## Roadmap
