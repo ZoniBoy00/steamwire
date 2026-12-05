@@ -11,6 +11,7 @@ something, compare against the C# implementation rather than guessing.
 ```sh
 cargo build
 cargo test --workspace --features steamwire/community,steamwire/cs2   # all tests (no network needed)
+cargo test -p steamwire --features tf2,dota2,deadlock --lib games   # the TF2/Dota 2/Deadlock clients
 cargo test -p steamwire --lib auth               # tests whose path matches "auth"
 cargo test -p steamwire --test cdn vzip_delta    # one test in an integration test file
 cargo clippy --workspace --all-targets --features steamwire/community,steamwire/cs2   # expected to be warning-free
@@ -25,8 +26,13 @@ cargo run -p steamwire --example live_checks     # live anonymous/game-server ch
 cargo run -p steamwire --example account_checks  # needs the user's account (QR); read-only unless --write
 cargo run -p steamwire --features community --example community_checks  # user's account (QR); read-only web checks
 cargo run -p steamwire --features cs2 --example cs2_checks  # user's account (QR); read-only CS2 GC checks; shows the account in CS2
+cargo run -p steamwire --features tf2,dota2,deadlock --example games_checks  # user's account (QR); read-only; plays each game
+cargo run -p steamwire --example cloud_backup -- <app> [dir] [--list]  # user's account (QR); downloads its Cloud files
 cargo run -p steamwire --example account_changes # two of the user's accounts; changes them (see its docs; --refriend re-adds the friend)
-cargo run -p steamwire-tools -- nethook <dump-dir> [--seq N] [--emsg NAME]
+cargo run -p steamwire-tools -- nethook <dump-dir> [--seq N] [--emsg NAME] [--job ID] [--json]
+cargo run -p steamwire-tools -- nethook-redact <dump-dir> <out-dir> [--steam-ids] [--keep-unknown]
+cargo run -p steamwire-tools -- cs2 inspect|match|inventory|diff ...   # JSON; all but inspect of a hex link log on and play CS2
+cargo run -p steamwire-tools -- update-protocol <SteamKit2 checkout> [--apply]
 cargo run -p steamwire-tools -- dump-protos <binary>... -o <dir>
 cargo run -p steamwire-tools -- depot <app> <depot> [dir] [--filter PATTERN] [--dry-run]   # live, anonymous
 ```
@@ -64,9 +70,21 @@ contain the user's public IP: never commit them or use them as fixtures.
   `cs2/client.rs`), and `Cs2::connect` on the loopback client
   (`client::testing::Loopback`). Connecting plays CS2 on the account: never run it live on
   the user's account without their OK for that run.
-- `steamwire-tools`: the NetHook analyzer (dynamic decoding via prost-reflect
-  over the descriptor sets) and the ProtobufDumper (library + CLI), and the
-  depot downloader's CLI over `steamwire::cdn::depot`.
+- `games` (features `tf2`, `dota2`, `deadlock`): `GameCoordinator<G>` for
+  TF2, Dota 2 and Deadlock (`tf2::Tf2`…), not in SteamKit2: the hello loop
+  until the welcome, the shared object cache's items (`games/so.rs`, one
+  set of hand-written prost types for every game) and `request`. The
+  handshakes follow node-tf2, ValvePython/dota2 and go-deadlock (MIT).
+  Tested offline in `games/tests.rs` against a fake GC; CI's `games` job
+  covers the features. Like `cs2`, connecting plays the game: never run it
+  live on the user's account without their OK for that run.
+- `steamwire-tools`: the NetHook analyzer (dynamic decoding via
+  prost-reflect over the descriptor sets; `--json`, `--job`) and
+  `nethook-redact` (blanks IPs, tokens and the like by field name in a copy
+  of a dump), the ProtobufDumper (library + CLI), the depot downloader's
+  CLI over `steamwire::cdn::depot`, the `cs2` JSON commands (`cs2json.rs`,
+  `login.rs`) and `update-protocol` (`protocol.rs`: compares `proto/` and
+  `steamd/` with a SteamKit2 checkout).
 - `steamwire-nethook`: Windows-only NetHook2 DLL adapted from
   CottonIndustries/steamkit-rs (LGPL); empty on other targets. Treat it as
   vendored: don't restyle it, and never inject it into the user's running
@@ -158,6 +176,12 @@ with a GitHub release. So bumping the version and pushing to main releases: bump
 workflow fails otherwise), and only on the user's say-so, since publishing is permanent. Never
 handle the crates.io token. 0.2.0 was published on 2026-12-03; the Release workflow is enabled,
 so any version bump that reaches main is published.
+
+## Recipes
+
+`RECIPES.md` puts the parts together for common jobs, each with its
+features, credentials and what was run against Steam: keep it in step when
+those change.
 
 ## Roadmap
 

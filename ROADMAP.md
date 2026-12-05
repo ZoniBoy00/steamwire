@@ -4,36 +4,29 @@ What's left to do, roughly in order. The [README](README.md) has what's
 done, and [CHANGELOG.md](CHANGELOG.md) has what changed. Nothing here is a
 promise of an API; items move as they're done or dropped.
 
-## 0.2.0: long-running bots and services
+## Open from the last round
 
-Done on main (see the CHANGELOG): reconnecting, `Cs2::reconnect`, bounded
-event queues, `tracing` metrics and the depot downloader. Left before a
-release: the live checks below that need the account.
+Done on main (see the CHANGELOG): clearer `community` errors, the `cs2`
+tool, the Cloud backup example, recipes, `update-protocol`, NetHook JSON
+and redaction, and clients for TF2, Dota 2 and Deadlock. Left:
 
-## Tools built from the examples
+- **Live runs** (they need the account, and the game ones play the game on
+  it while they run, so each one needs a decision for that run):
+  `games_checks`, the `steamwire-tools cs2` commands, `cloud_backup`.
+- **CS2 storage units**: whether their contents can be asked for reliably
+  (today the client shows what the game coordinator sent).
+- **Deadlock's hello**: whether the game coordinator wants a client version
+  in it; go-deadlock makes it optional, and `games_checks` will tell.
+- **Cloud files stored compressed**: that they are zip archives, told apart
+  by `file_size` differing from `raw_file_size`.
+- **Long sessions**: memory use over a day-long `bot` run, with and without
+  `Config::event_capacity`.
 
-- **CS2 inspect and match tool**: an inspect link or share code in, JSON
-  out. Items in a link decode locally; the rest asks the game coordinator.
-- **CS2 inventory export and diff**: snapshots, added and removed items and
-  changed attributes. Find out whether storage unit contents can be asked
-  for reliably (today the client shows what the game coordinator sent).
-- **Clearer `community` errors**: tell an expired session, a missing
-  confirmation, rate limiting and an unknown outcome apart; after a
-  disconnect during a trade or purchase, a way to check the outcome before
-  trying again.
-- **Steam Cloud backup example**: list the files and download a copy.
-
-## Developer experience and upkeep
-
-- **Recipes** for a bot, token renewal, depot downloads and CS2 inspect:
-  the Cargo features, credentials needed, and what was run against Steam.
-- **Updating the protocol**: one command that moves `proto/` and `steamd/`
-  to an upstream commit and shows the changed messages and the generated
-  public API's diff.
-- **NetHook tooling**: JSON export, filters by message and job ID, and
-  redacting sensitive fields (IP, tokens) in dumps meant to be shared.
-- **Load and build measurements**: a long session's memory use, and the
-  build time with every proto feature.
+Build time, measured on 2026-12-05 (Windows, 16 threads, debug, an empty
+target directory): `steamwire` with default features builds in 32 s; adding
+every feature (`csgo`, `dota2`, `tf2`, `deadlock`, `webui`, `community`,
+`cs2`) to that build takes another 73 s, mostly compiling the game proto
+sets. A long session's memory use hasn't been measured (above).
 
 ## Next: what to test
 
@@ -83,15 +76,8 @@ confirmations, purchases, and adding or removing the authenticator.
 
 Not scheduled; done if there's a use for them.
 
-- **Other games' coordinator clients.** The `dota2`, `tf2` and `deadlock`
-  proto sets are there, but only CS2 has a typed client. The generic
-  `game_coordinator` handler (`call_gc`, `subscribe_gc`) works for all of
-  them. A first one would be built around a concrete use (stats or the
-  inventory).
 - **Uploading screenshots to UFS**, so that `add_screenshot` succeeds.
   SteamKit2 doesn't do it either.
-- **More fuzz targets**: the GC packet parser, inspect links and the CS2
-  shared-object messages, like the existing ones in `fuzz/`.
 
 ## Not planned
 

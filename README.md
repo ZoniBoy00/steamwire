@@ -129,7 +129,13 @@ cargo run -p steamwire --example qr_login                  # log on to your acco
 cargo run -p steamwire --example webapi                    # Web API as JSON, KeyValues and protobuf
 cargo run -p steamwire --features community --example community_checks   # read-only web checks on your account
 cargo run -p steamwire --features cs2 --example cs2_checks                # read-only CS2 game coordinator checks
+cargo run -p steamwire --features tf2,dota2,deadlock --example games_checks   # read-only TF2, Dota 2, Deadlock checks
+cargo run -p steamwire --example cloud_backup -- <app id> [dir] [--list]  # copy an app's Steam Cloud files
 ```
+
+[RECIPES.md](RECIPES.md) puts these together for common jobs: a bot, web
+sessions, depots, CS2 and the other games, Cloud backups, sharing a NetHook
+dump.
 
 Set `RUST_LOG=steamwire=trace` to see every message sent and received.
 
@@ -139,6 +145,9 @@ Set `RUST_LOG=steamwire=trace` to see every message sent and received.
 # List or decode a NetHook dump (from NetHook2 or NetHookListener).
 cargo run -p steamwire-tools -- nethook path/to/dump
 cargo run -p steamwire-tools -- nethook path/to/dump --emsg ClientLogOnResponse
+cargo run -p steamwire-tools -- nethook path/to/dump --job 42 --json   # one job's messages, as JSON
+# A copy without IPs, tokens, passwords, the machine ID... to share.
+cargo run -p steamwire-tools -- nethook-redact path/to/dump shared --steam-ids
 
 # Recover the .proto files compiled into a binary.
 cargo run -p steamwire-tools -- dump-protos "C:/Program Files (x86)/Steam/steamclient64.dll" -o protos
@@ -148,6 +157,18 @@ cargo run -p steamwire-tools -- dump-protos "C:/Program Files (x86)/Steam/steamc
 cargo run --release -p steamwire-tools -- depot 480 481 spacewar --dry-run
 cargo run --release -p steamwire-tools -- depot 480 481 spacewar --filter "*.dll"
 cargo run --release -p steamwire-tools -- depot 480 481 spacewar
+
+# CS2 as JSON: an inspect link that carries its item decodes offline; the
+# rest log on (QR code, or a token kept with --token-file) and play CS2.
+cargo run -p steamwire-tools -- cs2 inspect "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%2000183C20B803280538E9A3C5DD0340E102C246A0D1"
+cargo run -p steamwire-tools -- cs2 match CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx --token-file my.token
+cargo run -p steamwire-tools -- cs2 inventory -o monday.json --token-file my.token
+cargo run -p steamwire-tools -- cs2 diff monday.json friday.json
+
+# Move proto/ and steamd/ to a newer SteamKit2 checkout: list what changes,
+# then take it.
+cargo run -p steamwire-tools -- update-protocol ../SteamKit
+cargo run -p steamwire-tools -- update-protocol ../SteamKit --apply
 ```
 
 `steamwire-nethook` builds `steamwire_nethook.dll`, which is injected into a
@@ -276,6 +297,20 @@ read-only live checks (the account shows as in CS2 while it runs): the
 greeting, the inventory, the matchmaking stats and recent matches pass
 (November 2026).
 
+## TF2, Dota 2 and Deadlock: `tf2`, `dota2`, `deadlock`
+
+Not in SteamKit2 either. `steamwire::games::GameCoordinator`, with
+`tf2::Tf2`, `dota2::Dota2` and `deadlock::Deadlock`, plays the game, says
+hello until the game coordinator welcomes the account (the hello of each
+game follows node-tf2, ValvePython's dota2 and go-deadlock), greets it again
+after a lost session, and keeps the account's items from the shared object
+cache (`items()`, with item events from `next_event`). Dota 2 and Deadlock
+have `profile_card`, Deadlock `match_history`; `request` sends any other
+message and waits for its answer, and what nothing waits for comes as
+`Event::Message`. Tested offline against a fake game coordinator; not yet
+run against Steam (`games_checks` does, read-only, playing each game on the
+account while it runs).
+
 ## Features
 
 - `native-tls` (default): TLS for WebSocket, the Web API and the CDN from
@@ -290,9 +325,12 @@ don't.
 - `community`: Steam's web side (`steamwire::community`, above).
 - `cs2`: CS2's game coordinator client (`steamwire::cs2`, above); turns on
   `csgo`.
-- One feature per proto set that SteamKit2 also generates: `csgo`, `dota2`,
-  `tf2`, `deadlock` (each game's coordinator messages, `protos::csgo`…) and
-  `webui` (the web UI services, with typed clients).
+- `tf2`, `dota2`, `deadlock`: the game's coordinator messages
+  (`protos::tf2`…) and its client (above).
+- `csgo` and `webui`: the other proto sets that SteamKit2 also generates
+  (`protos::csgo`; the web UI services, with typed clients).
+  The game proto sets are large: on one machine (16 threads, debug) the
+  default build takes 32 s and every feature together adds 73 s.
 
 All but `native-tls` are off by default.
 
@@ -405,6 +443,12 @@ break code that matches on them.
   its `steam-client` (`gc/cs2`), which follows
   [node-globaloffensive](https://github.com/DoctorMcKay/node-globaloffensive)
   and [ValvePython/csgo](https://github.com/ValvePython/csgo).
+- The handshakes of `tf2`, `dota2` and `deadlock` follow
+  [node-tf2](https://github.com/DoctorMcKay/node-tf2) (v4.0.0, MIT),
+  [ValvePython/dota2](https://github.com/ValvePython/dota2) (MIT) and
+  [node-dota2](https://github.com/Arcana/node-dota2) (v7.0.3, MIT), and
+  [paralin/go-deadlock](https://github.com/paralin/go-deadlock) (MIT); no
+  code taken.
 - [SteamTracking/Protobufs](https://github.com/SteamTracking/Protobufs) at
   `89b77382`, the commit SteamKit2 pins: the game coordinator and web UI
   `.proto` sets of `protos`.

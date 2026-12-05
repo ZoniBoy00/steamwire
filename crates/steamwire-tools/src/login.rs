@@ -66,7 +66,7 @@ pub async fn log_on(token_file: Option<&Path>) -> Result<(SteamClient, Events), 
             eprintln!("Scan it with the Steam mobile app.");
             let tokens = qr.wait(print_qr).await.map_err(|e| format!("QR login: {e}"))?;
             if let Some(path) = token_file {
-                std::fs::write(path, format!("{}\n{}\n", tokens.account_name, tokens.refresh_token))
+                write_private(path, &format!("{}\n{}\n", tokens.account_name, tokens.refresh_token))
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 eprintln!("the token is kept in {}", path.display());
             }
@@ -78,6 +78,17 @@ pub async fn log_on(token_file: Option<&Path>) -> Result<(SteamClient, Events), 
         .await
         .map_err(|e| format!("logging on: {e}"))?;
     Ok((client, events))
+}
+
+/// Writes `text` to `path` readable by the owner only (on Unix; elsewhere the
+/// directory's permissions apply): it holds a refresh token.
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 #[cfg(test)]

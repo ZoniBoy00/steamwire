@@ -46,7 +46,7 @@ impl TokenStore {
     fn save(&self, credentials: &Credentials) {
         if let Some(path) = &self.path {
             let text = format!("{}\n{}\n", credentials.account_name, credentials.refresh_token);
-            if let Err(e) = std::fs::write(path, text) {
+            if let Err(e) = write_private(path, &text) {
                 eprintln!("could not save the token to {}: {e}", path.display());
             }
         }
@@ -196,4 +196,15 @@ async fn main() {
             }
         }
     }
+}
+
+/// Writes `text` to `path` readable by the owner only (on Unix; elsewhere the
+/// directory's permissions apply): it holds a refresh token.
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(text.as_bytes())
 }

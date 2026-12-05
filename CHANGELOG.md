@@ -22,6 +22,30 @@ All notable changes to the steamwire crates. The format follows
     `Error::PurchaseUnconfirmed`.
 - Robustness tests and a cargo-fuzz target (`fuzz/fuzz_targets/cs2.rs`) for
   inspect links, item details, inventory items and share codes.
+- `games::GameCoordinator` (features `tf2`, `dota2`, `deadlock`; aliases
+  `tf2::Tf2`, `dota2::Dota2`, `deadlock::Deadlock`): plays the game, greets
+  the game coordinator until it welcomes the account and again after a lost
+  session, keeps the account's items from the shared object cache
+  (`items()`, item events from `next_event`), and sends any message with
+  `request`. Dota 2 and Deadlock have `profile_card`, Deadlock
+  `match_history`. Tested against a fake game coordinator; the
+  `games_checks` example runs the read-only parts live.
+- `cloud_backup` example: lists an app's Steam Cloud files and downloads
+  them, checking each one's SHA-1.
+- `steamwire-tools`:
+  - `cs2 inspect|match|inventory|diff`: JSON for an inspect link, a match by
+    share code, the inventory, and the difference between two inventory
+    snapshots (`--token-file` keeps the refresh token).
+  - `nethook --json` and `--job ID`.
+  - `nethook-redact`: a copy of a dump with IPs, tokens, passwords, the
+    machine ID and (with `--steam-ids`) SteamIDs blanked, to share.
+  - `update-protocol`: compares `proto/` and `steamd/` with a SteamKit2
+    checkout, lists the changed messages, fields, enum values and
+    services, and with `--apply` copies the changed files.
+- `RECIPES.md`: a bot, web sessions, depots, CS2 and the other games, Cloud
+  backups and NetHook dumps, with the features, credentials and what was
+  run against Steam.
+- CI builds, lints and tests the `tf2`, `dota2` and `deadlock` features.
 
 ### Changed
 
