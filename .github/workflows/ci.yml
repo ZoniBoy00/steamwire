@@ -116,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [packet, key_values, manifest, compression]
+        target: [packet, key_values, manifest, compression, cs2]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

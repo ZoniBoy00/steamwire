@@ -94,7 +94,7 @@ enum EResult
 	NotModified = 91;
 	NoMobileDevice = 92;
 	TimeNotSynced = 93;
-	SMSCodeFailed = 94;
+	SmsCodeFailed = 94;
 	AccountLimitExceeded = 95;
 	AccountActivityLimitExceeded = 96;
 	PhoneActivityLimitExceeded = 97;
@@ -132,4 +132,5 @@ enum EResult
 	FamilySizeLimitExceeded = 129;
 	OfflineAppCacheInvalid = 130;
 	TryLater = 131;
+	SMSCodeFailed = 94; obsolete
 };

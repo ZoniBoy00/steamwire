@@ -1,6 +1,7 @@
 //! A labelled tree, printed like the NetHook analyzer's tree view.
 
 use std::fmt;
+use std::fmt::Write as _;
 
 /// A node with a label and children.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,7 +63,10 @@ impl fmt::Display for Node {
 /// A short hex preview of bytes.
 pub fn hex_preview(data: &[u8]) -> String {
     const MAX: usize = 32;
-    let mut s: String = data.iter().take(MAX).map(|b| format!("{b:02x}")).collect();
+    let mut s = data.iter().take(MAX).fold(String::with_capacity(2 * MAX + 3), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    });
     if data.len() > MAX {
         s.push('…');
     }

@@ -16,7 +16,7 @@ pub enum OsFamily {
 }
 
 /// The OS type of the machine running this code, from its version the way
-/// SteamKit2 maps it (`Win11` from build 22000, `Linux6x`, `MacOS15`, ...).
+/// SteamKit2 maps it (`Windows11` from build 22000, `Linux6Unknown`, `MacOS15`, ...).
 pub fn os_type() -> EOSType {
     let family = if cfg!(windows) {
         OsFamily::Windows
@@ -33,7 +33,7 @@ pub fn os_type() -> EOSType {
             OsFamily::Windows => EOSType::WinUnknown,
             OsFamily::Linux => EOSType::LinuxUnknown,
             OsFamily::MacOS => EOSType::MacOSUnknown,
-            OsFamily::Other => EOSType::Unknown,
+            OsFamily::Other => EOSType::OSUnknown,
         },
     }
 }
@@ -51,7 +51,7 @@ pub fn os_type_for(family: OsFamily, major: u32, minor: u32, build: u32) -> EOST
             (6, 1) => EOSType::Windows7,
             (6, 2) => EOSType::Windows8,
             (6, 3) => EOSType::Windows81,
-            (10, _) if build >= 22000 => EOSType::Win11,
+            (10, _) if build >= 22000 => EOSType::Windows11,
             (10, _) => EOSType::Windows10,
             _ => EOSType::WinUnknown,
         },
@@ -66,25 +66,25 @@ pub fn os_type_for(family: OsFamily, major: u32, minor: u32, build: u32) -> EOST
             (3, 10) => EOSType::Linux310,
             (3, 16) => EOSType::Linux316,
             (3, 18) => EOSType::Linux318,
-            (3, _) => EOSType::Linux3x,
+            (3, _) => EOSType::Linux3Unknown,
             (4, 1) => EOSType::Linux41,
             (4, 4) => EOSType::Linux44,
             (4, 9) => EOSType::Linux49,
             (4, 14) => EOSType::Linux414,
             (4, 19) => EOSType::Linux419,
-            (4, _) => EOSType::Linux4x,
+            (4, _) => EOSType::Linux4Unknown,
             (5, 4) => EOSType::Linux54,
             (5, 10) => EOSType::Linux510,
-            (5, _) => EOSType::Linux5x,
-            (6, _) => EOSType::Linux6x,
-            (7, _) => EOSType::Linux7x,
+            (5, _) => EOSType::Linux5Unknown,
+            (6, _) => EOSType::Linux6Unknown,
+            (7, _) => EOSType::Linux7Unknown,
             _ => EOSType::LinuxUnknown,
         },
         OsFamily::MacOS => match (major, minor) {
             (10, 11) => EOSType::MacOS1011,
             (10, 12) => EOSType::MacOS1012,
-            (10, 13) => EOSType::Macos1013,
-            (10, 14) => EOSType::Macos1014,
+            (10, 13) => EOSType::MacOS1013,
+            (10, 14) => EOSType::MacOS1014,
             (10, 16) => EOSType::MacOS1016,
             (10, 17) => EOSType::MacOS1017,
             (10, 18) => EOSType::MacOS1018,
@@ -93,9 +93,9 @@ pub fn os_type_for(family: OsFamily, major: u32, minor: u32, build: u32) -> EOST
             (10, 21) => EOSType::MacOS1021,
             (10, 22) => EOSType::MacOS1022,
             (10, 23) => EOSType::MacOS1023,
-            (10, _) => EOSType::Macos1015,
+            (10, _) => EOSType::MacOS1015,
             (11, 0) => EOSType::MacOS11,
-            (11, _) => EOSType::MacOS111,
+            (11, _) => EOSType::MacOS11_1,
             (12, _) => EOSType::MacOS12,
             (13, _) => EOSType::MacOS13,
             (14, _) => EOSType::MacOS14,
@@ -105,7 +105,7 @@ pub fn os_type_for(family: OsFamily, major: u32, minor: u32, build: u32) -> EOST
             (28, _) => EOSType::MacOS28,
             _ => EOSType::MacOSUnknown,
         },
-        OsFamily::Other => EOSType::Unknown,
+        OsFamily::Other => EOSType::OSUnknown,
     }
 }
 
@@ -147,15 +147,23 @@ mod tests {
 
     #[test]
     fn maps_like_steamwire() {
-        assert_eq!(os_type_for(OsFamily::Windows, 10, 0, 26100), EOSType::Win11);
+        assert_eq!(os_type_for(OsFamily::Windows, 10, 0, 26100), EOSType::Windows11);
         assert_eq!(os_type_for(OsFamily::Windows, 10, 0, 19045), EOSType::Windows10);
         assert_eq!(os_type_for(OsFamily::Windows, 6, 1, 7601), EOSType::Windows7);
-        assert_eq!(os_type_for(OsFamily::Linux, 6, 8, 0), EOSType::Linux6x);
+        assert_eq!(os_type_for(OsFamily::Linux, 6, 8, 0), EOSType::Linux6Unknown);
         assert_eq!(os_type_for(OsFamily::Linux, 5, 10, 0), EOSType::Linux510);
         assert_eq!(os_type_for(OsFamily::Linux, 2, 5, 0), EOSType::LinuxUnknown);
-        assert_eq!(os_type_for(OsFamily::MacOS, 10, 15, 7), EOSType::Macos1015);
+        assert_eq!(os_type_for(OsFamily::MacOS, 10, 15, 7), EOSType::MacOS1015);
         assert_eq!(os_type_for(OsFamily::MacOS, 11, 0, 0), EOSType::MacOS11);
         assert_eq!(os_type_for(OsFamily::MacOS, 15, 1, 0), EOSType::MacOS15);
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn names_from_before_steamkit2_renamed_them_still_work() {
+        assert_eq!(EOSType::Win11, EOSType::Windows11);
+        assert_eq!(EOSType::Linux6x, EOSType::Linux6Unknown);
+        assert_eq!(crate::enums::EResult::SMSCodeFailed, crate::enums::EResult::SmsCodeFailed);
     }
 
     #[test]
@@ -167,6 +175,6 @@ mod tests {
 
     #[test]
     fn detects_this_machine() {
-        assert_ne!(os_type(), EOSType::Unknown);
+        assert_ne!(os_type(), EOSType::OSUnknown);
     }
 }

@@ -21,6 +21,7 @@
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
+use std::fmt::Write as _;
 use std::str::FromStr;
 
 use crate::SteamId;
@@ -276,7 +277,10 @@ impl EmbeddedItem {
 /// Debug shows the data in hex.
 impl fmt::Debug for EmbeddedItem {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let data: String = self.data.iter().map(|byte| format!("{:02X}", byte)).collect();
+        let data = self.data.iter().fold(String::with_capacity(self.data.len() * 2), |mut s, byte| {
+            let _ = write!(s, "{byte:02X}");
+            s
+        });
         f.debug_struct("EmbeddedItem").field("key", &self.key).field("data", &data).finish()
     }
 }

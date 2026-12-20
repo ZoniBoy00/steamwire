@@ -49,7 +49,7 @@ thiserror = "2"
 tracing = "0.1"
 bytes = "1"
 flate2 = "1"
-ruzstd = "0.8"
+ruzstd = "0.9"
 crc32fast = "1"
 rand = "0.10"
 rsa = { version = "0.10", features = ["getrandom", "pkcs1v15"] }

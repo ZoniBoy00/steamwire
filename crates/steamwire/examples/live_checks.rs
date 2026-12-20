@@ -116,8 +116,11 @@ async fn main() -> steamwire::Result<()> {
         format!("{before:?} -> {:?}", server_list.last_refresh()),
     );
 
-    let details =
-        AnonymousLogOnDetails { cell_id: Some(0), client_os_type: EOSType::Win11, client_language: "finnish".into() };
+    let details = AnonymousLogOnDetails {
+        cell_id: Some(0),
+        client_os_type: EOSType::Windows11,
+        client_language: "finnish".into(),
+    };
     let logged_on = report.check("log_on_anonymous_with", client.log_on_anonymous_with(details).await);
     if logged_on.is_none() {
         println!("cannot go on without a logon");

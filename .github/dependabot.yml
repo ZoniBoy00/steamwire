@@ -1,0 +1,21 @@
+# Weekly pull requests for outdated dependencies: Cargo (minor and patch
+# updates grouped into one) and the GitHub Actions the workflows use. They
+# run CI like any pull request; merging one doesn't change the version, so it
+# doesn't publish anything.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

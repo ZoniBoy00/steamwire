@@ -7,6 +7,34 @@ All notable changes to the steamwire crates. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The SteamLanguage enums follow SteamKit2 at `3fd5b41` (2026-12-18). New
+  members (`EOSType::Windows11`, `EMobileConfirmationType::MarketListingPrice`
+  and `ApproveAppShare`, `EWorkshopFileType::Invalid`, …), and
+  `EGamingDeviceType::VR` and `SteamFrame` are 5000 and 5001 (were 768 and
+  769). The 39 members SteamKit2 renamed are kept under their old names as
+  deprecated aliases (`EOSType::Win11` is `Windows11`, `Linux6x` is
+  `Linux6Unknown`, `EResult::SMSCodeFailed` is `SmsCodeFailed`,
+  `ESteamRealm::SteamGlobal` is `Global`, the `EEconTradeResponse` names…),
+  so code using them still builds, with a warning.
+- `ruzstd` 0.9 (VZstd decompression): 0.8 had RUSTSEC-2026-0344, a
+  decompression bomb. `serde_json` and the other dependencies updated
+  (RUSTSEC-2026-0649, -0650, -0659; a yanked `serde`).
+
+### Fixed
+
+- `steamwire-tools update-protocol`: files that differ only in line endings
+  (a Windows checkout) are unchanged, upstream paths are shown relative to
+  the checkout, and `--apply` keeps the enum members SteamKit2 dropped or
+  renamed as `obsolete` instead of removing them from the API.
+
+### Added
+
+- CI: `cargo audit` on dependency changes and weekly (its own workflow, so a
+  new advisory doesn't hold up a release), Dependabot for Cargo and GitHub
+  Actions, and the `cs2` fuzz target.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

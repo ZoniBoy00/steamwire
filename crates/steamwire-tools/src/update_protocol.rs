@@ -56,7 +56,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if !update.new_upstream.is_empty() {
         println!("new upstream, not taken:");
         for path in &update.new_upstream {
-            println!("  {}", path.display());
+            println!("  {}", path.strip_prefix(&steamkit).unwrap_or(path).display());
         }
     }
     if !update.gone_upstream.is_empty() {
@@ -66,7 +66,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     if apply {
-        protocol::apply(&update)?;
+        let kept = protocol::apply(&update)?;
+        if !kept.is_empty() {
+            println!("dropped upstream, kept as obsolete (#[deprecated]):");
+            for name in &kept {
+                println!("  {name}");
+            }
+        }
         println!(
             "copied. Next: cargo build and test with every feature, update the commit in the README's References, \
              and note the API changes in the CHANGELOG."

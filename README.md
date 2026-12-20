@@ -426,8 +426,9 @@ break code that matches on them.
 ## References
 
 - [SteamRE/SteamKit](https://github.com/SteamRE/SteamKit): the original. The
-  SteamLanguage files, protocol constants, flows and the LZMA decoder and
-  encoder (from the public-domain LZMA SDK it bundles) come from it.
+  SteamLanguage files (at `3fd5b41`, 2026-12-18), protocol constants, flows
+  and the LZMA decoder and encoder (from the public-domain LZMA SDK it
+  bundles) come from it.
 - [CottonIndustries/steamkit-rs](https://github.com/CottonIndustries/steamkit-rs):
   the curated `.proto` set, the PICS and CDN test fixtures, the UDP packet
   test vectors, its VZip encoder (used once to make the VZip delta fixture),

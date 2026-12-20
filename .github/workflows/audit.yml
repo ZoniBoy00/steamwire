@@ -1,0 +1,29 @@
+name: Audit
+
+# RustSec advisories for the dependencies in Cargo.lock: when they change,
+# and weekly, since an advisory can come out for what's already there. Apart
+# from CI, so that a new advisory doesn't hold up a release (Release follows
+# CI only); an unmaintained crate is a warning, a vulnerability fails.
+
+on:
+  push:
+    branches: [main]
+    paths: ["**/Cargo.toml", "Cargo.lock", ".github/workflows/audit.yml"]
+  pull_request:
+    paths: ["**/Cargo.toml", "Cargo.lock", ".github/workflows/audit.yml"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit

@@ -980,7 +980,7 @@ fn keeps_events_up_to_the_capacity() {
     events.push(Cs2Event::SessionLost);
     events.push(Cs2Event::Welcomed);
     // still full
-    events.push(Cs2Event::Other(message.clone()));
+    events.push(Cs2Event::Other(message));
     let mut others = 0;
     while let Some(Cs2Event::Other(_)) = events.events.front() {
         events.pop();

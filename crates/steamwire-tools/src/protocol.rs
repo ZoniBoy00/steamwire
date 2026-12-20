@@ -114,6 +114,43 @@ pub fn outline_steamd(text: &str) -> Outline {
     outline
 }
 
+/// `new_text` (an upstream `.steamd` file) with each enum member that
+/// `old_text` had and upstream dropped or renamed put back, at the end of its
+/// enum, as `obsolete` (so `#[deprecated]` instead of gone from the public
+/// API), and those members as `Enum::Member`.
+pub fn keep_dropped_members(old_text: &str, new_text: &str) -> (String, Vec<String>) {
+    let (old, new) = (outline_steamd(old_text), outline_steamd(new_text));
+    let newline = if new_text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = String::with_capacity(new_text.len());
+    let mut kept = Vec::new();
+    let (mut header, mut block): (Option<String>, Option<String>) = (None, None);
+    for raw in new_text.split_inclusive('\n') {
+        let line = without_comment(raw);
+        if line.starts_with('{') {
+            block = header.take();
+        } else if line.starts_with('}') {
+            let enum_name = block.take().filter(|b| b.starts_with("enum ") || b.starts_with("public enum "));
+            if let Some(name) = enum_name {
+                let (before, after) = (old.get(&name), new.get(&name));
+                for (member, declaration) in before.into_iter().flatten() {
+                    if after.is_some_and(|a| a.contains_key(member)) {
+                        continue;
+                    }
+                    let obsolete = if declaration.contains("obsolete") { "" } else { " obsolete" };
+                    out.push_str(&format!("\t{declaration}{obsolete}{newline}"));
+                    let enum_name = name.split_whitespace().find(|w| *w != "public" && *w != "enum").unwrap_or(&name);
+                    let enum_name = enum_name.split('<').next().unwrap_or(enum_name);
+                    kept.push(format!("{enum_name}::{member}"));
+                }
+            }
+        } else if block.is_none() && !line.is_empty() && !line.starts_with('#') {
+            header = Some(normalize(line));
+        }
+        out.push_str(raw);
+    }
+    (out, kept)
+}
+
 /// The differences between two outlines, one line each: `+` added, `-`
 /// removed, `~` changed.
 pub fn diff_outlines(old: &Outline, new: &Outline) -> Vec<String> {
@@ -220,7 +257,12 @@ pub fn compare(sources: &[Source]) -> Result<Update, String> {
                 update.gone_upstream.push(local_path.clone());
                 continue;
             };
-            let text = |path: &Path| std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
+            // line endings aside: a checkout on Windows may have CRLF where the other has LF
+            let text = |path: &Path| {
+                std::fs::read_to_string(path)
+                    .map(|t| t.replace("\r\n", "\n"))
+                    .map_err(|e| format!("{}: {e}", path.display()))
+            };
             let (before, after) = (text(local_path)?, text(upstream_path)?);
             if before == after {
                 update.unchanged += 1;
@@ -238,13 +280,24 @@ pub fn compare(sources: &[Source]) -> Result<Update, String> {
     Ok(update)
 }
 
-/// Copies the changed files over steamwire's.
-pub fn apply(update: &Update) -> Result<(), String> {
+/// Copies the changed files over steamwire's. In `.steamd` files the enum
+/// members upstream dropped are kept as `obsolete` ([`keep_dropped_members`]);
+/// returns them.
+pub fn apply(update: &Update) -> Result<Vec<String>, String> {
+    let mut kept = Vec::new();
     for changed in &update.changed {
-        std::fs::copy(&changed.upstream, &changed.local)
-            .map_err(|e| format!("{} -> {}: {e}", changed.upstream.display(), changed.local.display()))?;
+        let failed = |e: std::io::Error| format!("{} -> {}: {e}", changed.upstream.display(), changed.local.display());
+        if changed.local.extension().is_some_and(|e| e == "steamd") {
+            let old = std::fs::read_to_string(&changed.local).map_err(failed)?;
+            let new = std::fs::read_to_string(&changed.upstream).map_err(failed)?;
+            let (merged, names) = keep_dropped_members(&old, &new);
+            std::fs::write(&changed.local, merged).map_err(failed)?;
+            kept.extend(names);
+        } else {
+            std::fs::copy(&changed.upstream, &changed.local).map_err(failed)?;
+        }
     }
-    Ok(())
+    Ok(kept)
 }
 
 #[cfg(test)]
@@ -303,7 +356,8 @@ mod tests {
         std::fs::write(local.join("old.proto"), "").unwrap();
         std::fs::write(upstream.join("a.proto"), "message A {\n\toptional int32 x = 1;\n\toptional int32 y = 2;\n}\n")
             .unwrap();
-        std::fs::write(upstream.join("same.proto"), "message S {\n}\n").unwrap();
+        // CRLF where steamwire's has LF: the same file
+        std::fs::write(upstream.join("same.proto"), "message S {\r\n}\r\n").unwrap();
         std::fs::write(upstream.join("new.proto"), "").unwrap();
         let sources = [Source { upstream: upstream.clone(), local: local.clone(), extension: "proto" }];
         let update = compare(&sources).unwrap();
@@ -315,5 +369,22 @@ mod tests {
         apply(&update).unwrap();
         assert!(compare(&sources).unwrap().changed.is_empty());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn members_dropped_upstream_are_kept_as_obsolete() {
+        let old = "enum EOSType<int>\r\n{\r\n\tUnknown = -1;\r\n\tWin11 = 20;\r\n\tGone = 3; obsolete\r\n};\r\n\
+                   class MsgA\r\n{\r\n\tuint x;\r\n};\r\n";
+        let new = "enum EOSType<int>\r\n{\r\n\tOSUnknown = -1;\r\n\tWin11 = 21;\r\n};\r\nclass MsgA\r\n{\r\n};\r\n";
+        let (merged, kept) = keep_dropped_members(old, new);
+        // renamed and dropped members come back, deprecated; a changed value and class fields don't
+        assert_eq!(kept, ["EOSType::Gone", "EOSType::Unknown"]);
+        assert_eq!(
+            merged,
+            "enum EOSType<int>\r\n{\r\n\tOSUnknown = -1;\r\n\tWin11 = 21;\r\n\tGone = 3; obsolete\r\n\
+             \tUnknown = -1; obsolete\r\n};\r\nclass MsgA\r\n{\r\n};\r\n"
+        );
+        // a second run changes nothing
+        assert_eq!(keep_dropped_members(&merged, &merged), (merged.clone(), vec![]));
     }
 }
