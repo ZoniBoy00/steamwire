@@ -7,6 +7,8 @@ All notable changes to the steamwire crates. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-20
+
 ### Changed
 
 - The SteamLanguage enums follow SteamKit2 at `3fd5b41` (2026-12-18). New
