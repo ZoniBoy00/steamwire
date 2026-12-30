@@ -62,7 +62,7 @@ hex = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # The machine ID's registry, network adapter and disk queries.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
@@ -81,8 +81,8 @@ protoc-bin-vendored = "3"
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-qrcode = { version = "0.14", default-features = false }
-rpassword = "7"
+qrcode = { version = "0.15", default-features = false }
+rpassword = "8"
 criterion = { version = "0.8", default-features = false }
 
 [[test]]

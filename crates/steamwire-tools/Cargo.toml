@@ -13,14 +13,14 @@ name = "steamwire-tools"
 path = "src/main.rs"
 
 [dependencies]
-steamwire = { path = "../steamwire", version = "0.3.1", features = ["cs2"] }
+steamwire = { path = "../steamwire", version = "0.3.2", features = ["cs2"] }
 prost.workspace = true
 prost-reflect = { version = "0.16", features = ["text-format"] }
 prost-types = "0.14"
 bytes = "1"
 tokio.workspace = true
 serde_json = "1"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 
 [dev-dependencies]
 protoc-bin-vendored = "3"
