@@ -82,7 +82,7 @@ protoc-bin-vendored = "3"
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 qrcode = { version = "0.15", default-features = false }
-rpassword = "7"
+rpassword = "8"
 criterion = { version = "0.8", default-features = false }
 
 [[test]]
