@@ -81,7 +81,7 @@ protoc-bin-vendored = "3"
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 rpassword = "7"
 criterion = { version = "0.8", default-features = false }
 
